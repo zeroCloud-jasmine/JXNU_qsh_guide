@@ -1,0 +1,13 @@
+# id|name|category|district|description|image_path|map_x|map_y
+1|滕王阁|历史文化|东湖区|江南名楼之一，本系统中的赣江东岸核心节点。|assets/spots/tengwang_pavilion.jpg|410|250
+2|八一起义纪念馆|纪念教育|西湖区|展示南昌起义历史的纪念场馆。|assets/spots/august_first_memorial.jpg|455|330
+3|八一广场|城市休闲|东湖区|南昌中心城区的重要城市广场。|assets/spots/bayi_square.jpg|520|300
+4|江西省博物馆|场馆|红谷滩区|展示江西历史文化与自然资源的综合博物馆。|assets/spots/jiangxi_museum.jpg|300|245
+5|秋水广场|城市休闲|红谷滩区|位于赣江西岸的城市休闲广场。|assets/spots/qiushui_square.jpg|325|310
+6|南昌之星摩天轮|城市休闲|红谷滩区|赣江沿岸的大型城市观景设施。|assets/spots/star_of_nanchang.jpg|285|405
+7|梅岭风景区|自然风光|湾里管理局|以山地自然景观为主的近郊游览区域。|assets/spots/meiling.jpg|120|230
+8|绳金塔|历史文化|西湖区|南昌城区具有代表性的历史建筑。|assets/spots/shengjin_tower.jpg|500|385
+9|699文化创意园|城市休闲|青山湖区|由工业空间改造形成的文化创意园区。|assets/spots/699_culture_park.jpg|650|330
+10|海昏侯国遗址公园|历史文化|新建区|以汉代海昏侯国遗址展示为主题的遗址公园。|assets/spots/haihunhou.jpg|115|105
+11|南昌舰主题园|纪念教育|红谷滩区|以南昌舰展示和国防教育为主题的园区。|assets/spots/nanchang_ship.jpg|245|470
+12|艾溪湖森林湿地公园|自然风光|高新区|南昌东部的城市湿地与休闲公园。|assets/spots/aixi_lake.jpg|760|285
