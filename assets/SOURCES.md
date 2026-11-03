@@ -1,21 +1,12 @@
-# 素材来源记录
+# 界面资源来源
 
-EasyX 图形界面计划在第 6～7 周接入。当前控制台原型尚未加入最终地图和景点图片，`data/default/spots.txt` 中的图片路径仅作为稳定文件名约定。
+- `campus-plan.jpg`：用户提供的 1575 × 1191 青山湖校区平面图。
+- 校徽原图：江西师范大学官网导航栏的 SVG 校徽与校名组合标识，取得日期为 2026-11-03。
+  - 官网：https://www.jxnu.edu.cn/
+  - 原始资源：https://www.jxnu.edu.cn/_upload/tpl/08/23/2083/template2083/images/logo.svg
+- `jxnu-logo.png`：上述 SVG 等比例按 4 倍分辨率渲染，背景与程序导航栏一致，供 EasyX 读取。保留了原标识的校徽、校名和比例。
 
-正式素材加入仓库前，必须在下表记录来源、许可或使用说明和下载日期；不得使用来源不明的图片。
+布局参考高德地图 PC 端的左侧路线规划栏与地图主体布局：
+https://www.amap.com/ssr/doc/route-plan
 
-| 文件名 | 对应内容 | 来源 | 许可/使用说明 | 下载日期 | 状态 |
-|---|---|---|---|---|---|
-| `map/nanchang_schematic.jpg` | 南昌景点简化示意底图 | 待确定 | 待确认 | - | 待准备 |
-| `spots/tengwang_pavilion.jpg` | 滕王阁 | 待确定 | 待确认 | - | 待准备 |
-| `spots/august_first_memorial.jpg` | 八一起义纪念馆 | 待确定 | 待确认 | - | 待准备 |
-| `spots/bayi_square.jpg` | 八一广场 | 待确定 | 待确认 | - | 待准备 |
-| `spots/jiangxi_museum.jpg` | 江西省博物馆 | 待确定 | 待确认 | - | 待准备 |
-| `spots/qiushui_square.jpg` | 秋水广场 | 待确定 | 待确认 | - | 待准备 |
-| `spots/star_of_nanchang.jpg` | 南昌之星摩天轮 | 待确定 | 待确认 | - | 待准备 |
-| `spots/meiling.jpg` | 梅岭风景区 | 待确定 | 待确认 | - | 待准备 |
-| `spots/shengjin_tower.jpg` | 绳金塔 | 待确定 | 待确认 | - | 待准备 |
-| `spots/699_culture_park.jpg` | 699文化创意园 | 待确定 | 待确认 | - | 待准备 |
-| `spots/haihunhou.jpg` | 海昏侯国遗址公园 | 待确定 | 待确认 | - | 待准备 |
-| `spots/nanchang_ship.jpg` | 南昌舰主题园 | 待确定 | 待确认 | - | 待准备 |
-| `spots/aixi_lake.jpg` | 艾溪湖森林湿地公园 | 待确定 | 待确认 | - | 待准备 |
+程序运行只读取本地图片，不连接地图服务。
