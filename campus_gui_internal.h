@@ -1,22 +1,14 @@
 #pragma once
 
-/* 仅供三个 EasyX 界面文件使用，业务与算法模块不包含此文件。 */
 #define _CRT_SECURE_NO_WARNINGS
 #define NOMINMAX
 #define _WIN32_WINNT 0x0601
 #define WINVER 0x0601
-#include "campus_gui.h"
 #include "campus_form.h"
 #pragma warning(push)
 #pragma warning(disable : 4201) /* EasyX SDK 使用匿名结构和联合。 */
 #include <easyx.h>              /* EasyX 的绘图、图片和鼠标消息。 */
 #pragma warning(pop)
-#include <errno.h>  /* 检查数字输入是否溢出。 */
-#include <limits.h> /* INT_MIN、INT_MAX：整数范围。 */
-#include <math.h>   /* lround 等坐标计算函数。 */
-#include <stdio.h>  /* 格式化文字。 */
-#include <wchar.h>  /* wchar_t 对应的宽字符串处理函数。 */
-#include <wctype.h> /* 判断宽字符是否为空白。 */
 
 extern "C" {
 #include "campus_service.h"
@@ -57,7 +49,7 @@ static const COLORREF HEADER = RGB(16, 47, 80);
 #define FIELD_LOGIN_PASSWORD 1
 
 typedef struct {
-    wchar_t number[100], name[100], intro[100]; /* 窗口输入的宽字符串，提交时转为 UTF-8。 */
+    char number[100], name[CAMPUS_INPUT_BYTES], intro[CAMPUS_INPUT_BYTES];
     int x, y, editingNum;
     int kind;
     bool ready, hasPosition;
@@ -86,12 +78,13 @@ typedef struct {
     CampusForm form;
     int adminTab;
     AdminPointDraft pointDraft; /* 页面切换时保留尚未提交的地点输入。 */
-    wchar_t adminMessage[256];
+    char adminMessage[1024];
     bool adminError;
     bool showAdminList, passwordVisible, pickingPosition, checkingConnectivity;
-    int adminScroll, adminRoadFirst, adminRoadSecond, adminRoadEnd;
-    int adminDistance;
-    wchar_t adminSearch[100];
+    int adminScroll, adminRoadFirst, adminRoadSecond;
+    int nextRoadField;       /* 下一次在地图上选择道路起点，还是道路终点。 */
+    long long adminDistance; /* 整条道路链的总米数。 */
+    char adminSearch[CAMPUS_INPUT_BYTES];
 } GuiState;
 
 typedef struct {
@@ -100,57 +93,40 @@ typedef struct {
 
 #define ADMIN_MAX_ROWS (MAX_POINTS * (MAX_POINTS - 1) / 2)
 
+/* 只声明跨文件调用的函数；文件内部的辅助函数使用 static。 */
 /* 通用绘制、坐标换算及窗口交互。 */
 RECT box(int x, int y, int width, int height);
 bool inside(RECT r, int x, int y);
 int clampInt(int value, int low, int high);
-void label(int x, int y, const wchar_t *value, int size, COLORREF color, bool bold);
-void textIn(RECT r, const wchar_t *value, int size, COLORREF color, UINT format, bool bold);
-void utf8Text(const char *value, wchar_t out[256]);
+void label(int x, int y, const char *value, int size, COLORREF color, bool bold);
+void textIn(RECT r, const char *value, int size, COLORREF color, UINT format, bool bold);
+int showMessage(HWND window, const char *message, const char *title, UINT type);
 void card(RECT r, COLORREF color, int radius);
-void button(GuiState *state, RECT r, const wchar_t *value, bool selected);
-RECT moduleRect(const GuiState *state, int page);
-RECT resetRect(const GuiState *state);
+void button(GuiState *state, RECT r, const char *value, bool selected);
 void scrollBar(RECT area, int total, int shown, int offset);
 const Point *pointByNum(const GuiState *state, int num);
-POINT screenPoint(const GuiState *state, const Point *point);
-bool imagePoint(const GuiState *state, int x, int y, POINT *point);
-void constrainMap(GuiState *state);
-void fitMap(GuiState *state);
-bool isMapControl(const GuiState *state, int x, int y);
-void handleClick(GuiState *state, int x, int y);
-void handleWindowMessage(GuiState *state, const ExMessage *m);
 
 /* 路线、距离查询和连通性检查。 */
 void computeRoute(GuiState *state);
 void checkAdminConnectivity(GuiState *state);
 bool adminNodeDisconnected(const GuiState *state, int num);
 void selectPoint(GuiState *state, int num);
-RECT listRect(const GuiState *state);
-RECT routeChoiceRect(const GuiState *state, int index);
 int visibleRows(RECT r, int rowHeight);
 void drawRoutePanel(GuiState *state);
 bool handleEndpointClick(GuiState *state, int x, int y);
 bool handleRouteOptionsClick(GuiState *state, int x, int y);
 
 /* 管理员页面与表单操作。 */
-void adminMessage(GuiState *state, const wchar_t *message, bool error);
+void adminMessage(GuiState *state, const char *message, bool error);
 void resetAdminPoint(GuiState *state);
 bool pendingAdminPoint(GuiState *state);
 void configureAdminForm(GuiState *state);
-int adminRows(const GuiState *state, AdminRow rows[ADMIN_MAX_ROWS]);
-RECT adminCheckRect(const GuiState *state);
 void drawAdminViewButtons(GuiState *state);
 void drawAdminList(GuiState *state);
-bool adminNumber(GuiState *state, int field, int *number);
-bool adminUtf8(GuiState *state, int field, char value[100]);
 void setAdminNumber(GuiState *state, int field, int number);
 void loadAdminPoint(GuiState *state, int num);
-bool adminPointAction(GuiState *state, int action);
-bool adminRoadChain(GuiState *state, int nums[MAX_POINTS], int *count, int *total, bool *exists);
 void updateAdminRoadPreview(GuiState *state);
 void adminRoadAction(GuiState *state, int action);
-void submitAdminLogin(GuiState *state);
 void drawAdminPanel(GuiState *state);
 void handleAdminPanelClick(GuiState *state, int x, int y);
 bool confirmClose(GuiState *state);

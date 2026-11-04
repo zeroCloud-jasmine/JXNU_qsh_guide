@@ -1,6 +1,4 @@
 #include "campus_navigation.h"
-#include <limits.h>
-#include <stddef.h>
 
 /* 日常导航的估算速度，单位 km/h。三种交通方式共用路线。 */
 static const double WALKING_SPEED_KMH = 5.0;
@@ -29,13 +27,6 @@ RouteOptions initRouteOptions(void) {
     return value;
 }
 
-static const long long UNREACHABLE_DISTANCE = LLONG_MAX / 4;
-
-typedef struct {
-    long long distanceMeters[MAX_POINTS];
-    int previousIndex[MAX_POINTS];
-} DijkstraState;
-
 // 仅在 validateMap 成功后调用，不修改原有非 const 的查找接口。
 static int indexOfNum(int num, const CampusMap *map) {
     for (int i = 0; i < map->count; i++) {
@@ -46,32 +37,8 @@ static int indexOfNum(int num, const CampusMap *map) {
     return -1;
 }
 
-static int validateStart(int startNum, const CampusMap *map, int *startIndex) {
-    if (!validateMap(map)) {
-        return NAV_INVALID_MAP;
-    }
-    *startIndex = indexOfNum(startNum, map);
-    if (*startIndex < 0) {
-        return NAV_INVALID_START_NUM;
-    }
-    return NAV_OK;
-}
-
-static int validateEndpoints(
-    int startNum, int endNum, const CampusMap *map, int *startIndex, int *endIndex) {
-    int status = validateStart(startNum, map, startIndex);
-    if (status != NAV_OK) {
-        return status;
-    }
-    *endIndex = indexOfNum(endNum, map);
-    if (*endIndex < 0) {
-        return NAV_INVALID_END_NUM;
-    }
-    return NAV_OK;
-}
-
 /* 只排序下标，不移动地图里的地点，保证邻接矩阵仍然对应原来的地点。 */
-static void sortedIndices(const CampusMap *map, int order[MAX_POINTS]) {
+static void sortPointOrder(const CampusMap *map, int order[MAX_POINTS]) {
     for (int i = 0; i < map->count; i++) {
         order[i] = i;
     }
@@ -87,25 +54,27 @@ static void sortedIndices(const CampusMap *map, int order[MAX_POINTS]) {
 }
 
 // 所有查询共享一个矩阵 Dijkstra；仅接受已校验的地图和起点下标。
-static int runDijkstra(int startIndex, const CampusMap *map, DijkstraState *state) {
-    bool settled[MAX_POINTS] = {0};
+/* distance[i] 是当前最短距离，-1 表示不可达；previous[i] 是前一个节点的下标。 */
+static void runDijkstra(int startIndex, const CampusMap *map, long long distance[MAX_POINTS],
+    int previous[MAX_POINTS]) {
+    bool confirmed[MAX_POINTS] = {0}; /* 是否已经确定最短距离。 */
     for (int i = 0; i < map->count; i++) {
-        state->distanceMeters[i] = UNREACHABLE_DISTANCE;
-        state->previousIndex[i] = -1;
+        distance[i] = -1;
+        previous[i] = -1;
     }
-    state->distanceMeters[startIndex] = 0;
+    distance[startIndex] = 0;
     for (int step = 0; step < map->count; step++) {
         /* 正权路网中，选出未确定节点里距离最小的一个，再尝试更新邻居。 */
         int currentIndex = -1;
         for (int i = 0; i < map->count; i++) {
-            if (settled[i] || state->distanceMeters[i] == UNREACHABLE_DISTANCE) {
+            if (confirmed[i] || distance[i] == -1) {
                 continue;
             }
             if (currentIndex == -1) {
                 currentIndex = i;
-            } else if (state->distanceMeters[i] < state->distanceMeters[currentIndex]) {
+            } else if (distance[i] < distance[currentIndex]) {
                 currentIndex = i;
-            } else if (state->distanceMeters[i] == state->distanceMeters[currentIndex] &&
+            } else if (distance[i] == distance[currentIndex] &&
                        map->points[i].num < map->points[currentIndex].num) {
                 /* 距离一样时选编号小的点，让每次查询的结果保持一致。 */
                 currentIndex = i;
@@ -114,24 +83,21 @@ static int runDijkstra(int startIndex, const CampusMap *map, DijkstraState *stat
         if (currentIndex < 0) {
             break;
         }
-        settled[currentIndex] = true;
+        confirmed[currentIndex] = true;
         for (int neighborIndex = 0; neighborIndex < map->count; neighborIndex++) {
             int meters = map->road[currentIndex][neighborIndex];
-            if (settled[neighborIndex] || meters <= 0) {
+            if (confirmed[neighborIndex] || meters <= 0) {
                 continue;
             }
-            if (state->distanceMeters[currentIndex] >= UNREACHABLE_DISTANCE - meters) {
-                return NAV_NUMERIC_OVERFLOW;
-            }
-            long long candidate = state->distanceMeters[currentIndex] + meters;
+            /* 最多 99 段 int 米数，总距离使用 long long，不会超出范围。 */
+            long long candidate = distance[currentIndex] + meters;
             // 等长时保留首次前驱；配合按 (距离, 编号) 选点，消除数组顺序影响。
-            if (candidate < state->distanceMeters[neighborIndex]) {
-                state->distanceMeters[neighborIndex] = candidate;
-                state->previousIndex[neighborIndex] = currentIndex;
+            if (distance[neighborIndex] == -1 || candidate < distance[neighborIndex]) {
+                distance[neighborIndex] = candidate;
+                previous[neighborIndex] = currentIndex;
             }
         }
     }
-    return NAV_OK;
 }
 
 static RouteResult emptyRoute(int startNum, int endNum, int status) {
@@ -142,35 +108,32 @@ static RouteResult emptyRoute(int startNum, int endNum, int status) {
     return result;
 }
 
-static RouteResult restoreRoute(
-    int startIndex, int endIndex, const CampusMap *map, const DijkstraState *state) {
+static RouteResult restoreRoute(int startIndex, int endIndex, const CampusMap *map,
+    const long long distance[MAX_POINTS], const int previous[MAX_POINTS]) {
     int startNum = map->points[startIndex].num;
     int endNum = map->points[endIndex].num;
-    if (state->distanceMeters[endIndex] == UNREACHABLE_DISTANCE) {
+    if (distance[endIndex] == -1) {
         return emptyRoute(startNum, endNum, NAV_UNREACHABLE);
     }
     /* 前驱从终点指回起点，先逆向收集下标，再反转为对外使用的地点编号。 */
     int reversed[MAX_POINTS] = {0};
-    bool visited[MAX_POINTS] = {0};
     int length = 0;
     int currentIndex = endIndex;
     while (true) {
-        if (currentIndex < 0 || currentIndex >= map->count || length >= map->count ||
-            visited[currentIndex]) {
+        if (currentIndex < 0 || currentIndex >= map->count || length >= map->count) {
             return emptyRoute(startNum, endNum, NAV_INTERNAL_ERROR);
         }
-        visited[currentIndex] = true;
         reversed[length] = currentIndex;
         length++;
         if (currentIndex == startIndex) {
             break;
         }
-        currentIndex = state->previousIndex[currentIndex];
+        currentIndex = previous[currentIndex];
     }
     RouteResult result = emptyRoute(startNum, endNum, NAV_OK);
     result.reachable = true;
     result.length = length;
-    result.totalMeters = state->distanceMeters[endIndex];
+    result.totalMeters = distance[endIndex];
     for (int i = 0; i < length; i++) {
         int index = reversed[length - 1 - i];
         result.pointNums[i] = map->points[index].num;
@@ -179,24 +142,29 @@ static RouteResult restoreRoute(
 }
 
 static RouteResult solveRoute(int startIndex, int endIndex, const CampusMap *map) {
-    DijkstraState state;
-    int status = runDijkstra(startIndex, map, &state);
-    if (status != NAV_OK) {
-        return emptyRoute(map->points[startIndex].num, map->points[endIndex].num, status);
-    }
-    return restoreRoute(startIndex, endIndex, map, &state);
+    long long distance[MAX_POINTS];
+    int previous[MAX_POINTS];
+    runDijkstra(startIndex, map, distance, previous);
+    return restoreRoute(startIndex, endIndex, map, distance, previous);
 }
 
 RouteResult findShortestRoute(int startNum, int endNum, const CampusMap *map) {
-    int startIndex = -1, endIndex = -1;
-    int status = validateEndpoints(startNum, endNum, map, &startIndex, &endIndex);
-    if (status != NAV_OK) {
-        return emptyRoute(startNum, endNum, status);
+    /* 先检查地图是否合法，再把起终点编号转换成数组下标。 */
+    if (!validateMap(map)) {
+        return emptyRoute(startNum, endNum, NAV_INVALID_MAP);
+    }
+    int startIndex = indexOfNum(startNum, map);
+    if (startIndex < 0) {
+        return emptyRoute(startNum, endNum, NAV_INVALID_START_NUM);
+    }
+    int endIndex = indexOfNum(endNum, map);
+    if (endIndex < 0) {
+        return emptyRoute(startNum, endNum, NAV_INVALID_END_NUM);
     }
     return solveRoute(startIndex, endIndex, map);
 }
 
-static bool sameRoutePrefix(const RouteResult *first, const RouteResult *second, int length) {
+static bool sameFirstPoints(const RouteResult *first, const RouteResult *second, int length) {
     if (first->length < length || second->length < length) {
         return false;
     }
@@ -211,7 +179,7 @@ static bool sameRoutePrefix(const RouteResult *first, const RouteResult *second,
 static bool routeExists(const RouteResult *route, const RouteResult *routes, int count) {
     for (int i = 0; i < count; i++) {
         if (route->length == routes[i].length &&
-            sameRoutePrefix(route, &routes[i], route->length)) {
+            sameFirstPoints(route, &routes[i], route->length)) {
             return true;
         }
     }
@@ -271,7 +239,7 @@ static long long sharedRoadMeters(
     return meters;
 }
 
-static bool differentEnough(
+static bool canRecommendRoute(
     const RouteResult *route, const RouteOptions *selected, const CampusMap *map) {
     for (int i = 0; i < selected->count; i++) {
         long long shorter = route->totalMeters;
@@ -286,42 +254,36 @@ static bool differentEnough(
     return true;
 }
 
-static RouteOptions searchRouteOptions(
-    int startNum, int endNum, const CampusMap *map, bool recommend) {
+RouteOptions findRecommendedRoutes(int startNum, int endNum, const CampusMap *map) {
     RouteOptions result = initRouteOptions();
-    int startIndex = -1, endIndex = -1;
-    result.status = validateEndpoints(startNum, endNum, map, &startIndex, &endIndex);
-    if (result.status != NAV_OK) {
-        return result;
-    }
-    RouteResult first = solveRoute(startIndex, endIndex, map);
+    /* 第一步：先求一条最短路线，同时完成地图和起终点校验。 */
+    RouteResult first = findShortestRoute(startNum, endNum, map);
     result.status = first.status;
     if (result.status != NAV_OK) {
         return result;
     }
+    int endIndex = indexOfNum(endNum, map);
     result.routes[0] = first;
     result.count = 1;
 
-    /* explored 保存 Yen 按距离找到的路径，包括被推荐规则过滤的路径。
+    /* searchedRoutes 保存已经找到的路径，包括被推荐规则过滤的路径。
        过滤后仍要从它继续分岔，否则会漏掉后面的合理备选。 */
-    RouteResult explored[MAX_SEARCH_ROUTES];
-    explored[0] = first;
-    int exploredCount = 1;
-    int searchLimit = MAX_ROUTE_OPTIONS;
-    if (recommend) {
-        searchLimit = MAX_SEARCH_ROUTES;
-    }
+    RouteResult searchedRoutes[MAX_SEARCH_ROUTES];
+    searchedRoutes[0] = first;
+    int searchedCount = 1;
     /* 候选池跨轮保留，每轮最多新增 MAX_POINTS-1 条，最多生成七轮。 */
     RouteResult candidates[MAX_CANDIDATES];
     int candidateCount = 0;
-    while (exploredCount < searchLimit && result.count < MAX_ROUTE_OPTIONS) {
-        const RouteResult *previous = &explored[exploredCount - 1];
-        long long prefixMeters = 0;
+    /* 例：原路线 1→2→3→4。保留 1→2，禁用 2→3，再求 2 到 4 的走法。
+       同时禁止回到 1，避免绕一圈后重复经过旧地点。 */
+    while (searchedCount < MAX_SEARCH_ROUTES && result.count < MAX_ROUTE_OPTIONS) {
+        const RouteResult *previous = &searchedRoutes[searchedCount - 1];
+        long long firstPartMeters = 0;
         for (int split = 0; split < previous->length - 1; split++) {
             int splitIndex = indexOfNum(previous->pointNums[split], map);
             if (split > 0) {
                 int before = indexOfNum(previous->pointNums[split - 1], map);
-                prefixMeters += map->road[before][splitIndex];
+                firstPartMeters += map->road[before][splitIndex];
             }
             /* 只在副本中禁用道路；实际地图和文件始终保持不变。 */
             CampusMap work = *map;
@@ -334,9 +296,9 @@ static RouteOptions searchRouteOptions(
                 work.road[index][index] = 0;
             }
             /* 前半段相同的已选路线，下一段都暂时禁用，避免再次走出旧路线。 */
-            for (int i = 0; i < exploredCount; i++) {
-                const RouteResult *chosen = &explored[i];
-                if (chosen->length > split + 1 && sameRoutePrefix(previous, chosen, split + 1)) {
+            for (int i = 0; i < searchedCount; i++) {
+                const RouteResult *chosen = &searchedRoutes[i];
+                if (chosen->length > split + 1 && sameFirstPoints(previous, chosen, split + 1)) {
                     int next = indexOfNum(chosen->pointNums[split + 1], map);
                     work.road[splitIndex][next] = -1;
                     work.road[next][splitIndex] = -1;
@@ -354,14 +316,14 @@ static RouteOptions searchRouteOptions(
             RouteResult candidate = emptyRoute(startNum, endNum, NAV_OK);
             candidate.reachable = true;
             candidate.length = split + remaining.length;
-            candidate.totalMeters = prefixMeters + remaining.totalMeters;
+            candidate.totalMeters = firstPartMeters + remaining.totalMeters;
             for (int i = 0; i < split; i++) {
                 candidate.pointNums[i] = previous->pointNums[i];
             }
             for (int i = 0; i < remaining.length; i++) {
                 candidate.pointNums[split + i] = remaining.pointNums[i];
             }
-            if (routeExists(&candidate, explored, exploredCount) ||
+            if (routeExists(&candidate, searchedRoutes, searchedCount) ||
                 routeExists(&candidate, candidates, candidateCount)) {
                 continue;
             }
@@ -378,16 +340,16 @@ static RouteOptions searchRouteOptions(
         }
         sortRoutes(candidates, candidateCount);
         RouteResult next = candidates[0];
-        if (recommend && next.totalMeters * 100 > first.totalMeters * MAX_LENGTH_PERCENT) {
+        if (next.totalMeters * 100 > first.totalMeters * MAX_LENGTH_PERCENT) {
             break; /* 后续路径只会更长，已无须继续搜索。 */
         }
         for (int i = 1; i < candidateCount; i++) {
             candidates[i - 1] = candidates[i];
         }
         candidateCount--;
-        explored[exploredCount] = next;
-        exploredCount++;
-        if (!recommend || differentEnough(&next, &result, map)) {
+        searchedRoutes[searchedCount] = next;
+        searchedCount++;
+        if (canRecommendRoute(&next, &result, map)) {
             result.routes[result.count] = next;
             result.count++;
         }
@@ -396,40 +358,31 @@ static RouteOptions searchRouteOptions(
     return result;
 }
 
-RouteOptions findRouteOptions(int startNum, int endNum, const CampusMap *map) {
-    return searchRouteOptions(startNum, endNum, map, false);
-}
-
-RouteOptions findRecommendedRoutes(int startNum, int endNum, const CampusMap *map) {
-    return searchRouteOptions(startNum, endNum, map, true);
-}
-
 AllDistancesResult findAllShortestDistances(int startNum, const CampusMap *map) {
     AllDistancesResult result = initAllDistancesResult();
     result.startNum = startNum;
-    int startIndex = -1;
-    result.status = validateStart(startNum, map, &startIndex);
-    if (result.status != NAV_OK) {
+    if (!validateMap(map)) {
+        result.status = NAV_INVALID_MAP;
         return result;
     }
-    DijkstraState state;
-    result.status = runDijkstra(startIndex, map, &state);
-    if (result.status != NAV_OK) {
+    int startIndex = indexOfNum(startNum, map);
+    if (startIndex < 0) {
+        result.status = NAV_INVALID_START_NUM;
         return result;
     }
+    result.status = NAV_OK;
+    long long distance[MAX_POINTS];
+    int previous[MAX_POINTS];
+    runDijkstra(startIndex, map, distance, previous);
 
     int order[MAX_POINTS] = {0};
-    sortedIndices(map, order);
+    sortPointOrder(map, order);
     result.count = map->count;
     for (int i = 0; i < map->count; i++) {
         int index = order[i];
         result.entries[i].pointNum = map->points[index].num;
-        result.entries[i].reachable = state.distanceMeters[index] != UNREACHABLE_DISTANCE;
-        if (result.entries[i].reachable) {
-            result.entries[i].meters = state.distanceMeters[index];
-        } else {
-            result.entries[i].meters = -1;
-        }
+        result.entries[i].reachable = distance[index] != -1;
+        result.entries[i].meters = distance[index];
     }
     return result;
 }

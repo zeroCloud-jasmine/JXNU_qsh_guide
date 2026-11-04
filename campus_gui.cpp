@@ -1,4 +1,10 @@
+#include "campus_gui.h"
 #include "campus_gui_internal.h"
+#include <math.h> /* lround：坐标换算后取整。 */
+#include <stdio.h>
+#include <stdlib.h> /* abs：计算鼠标拖动距离。 */
+#include <string.h>
+#include <wchar.h> /* 宽字符转换仅供本文件的 Windows/EasyX 接口使用。 */
 
 /* 地图、通用绘制和唯一窗口事件循环。 */
 
@@ -15,36 +21,60 @@ int clampInt(int value, int low, int high) {
     if (value < low) {
         return low;
     }
-    return value > high ? high : value;
+    if (value > high) {
+        return high;
+    }
+    return value;
 }
 
 static void font(int size, bool bold) {
     LOGFONT f = {0};
     f.lfHeight = -size;
-    f.lfWeight = bold ? FW_SEMIBOLD : FW_NORMAL;
+    f.lfWeight = FW_NORMAL;
+    if (bold) {
+        f.lfWeight = FW_SEMIBOLD;
+    }
     f.lfQuality = CLEARTYPE_QUALITY;
     wcscpy_s(f.lfFaceName, LF_FACESIZE, L"Microsoft YaHei");
     settextstyle(&f);
     setbkmode(TRANSPARENT);
 }
 
-void label(int x, int y, const wchar_t *value, int size, COLORREF color, bool bold) {
-    font(size, bold);
-    settextcolor(color);
-    outtextxy(x, y, value);
-}
-
-void textIn(RECT r, const wchar_t *value, int size, COLORREF color, UINT format, bool bold) {
-    font(size, bold);
-    settextcolor(color);
-    drawtext(value, &r, format | DT_NOPREFIX);
-}
-
-/* 地点数据用 char 保存 UTF-8；绘图前在这里转成宽字符串，L"..." 是宽字符串字面量。 */
-void utf8Text(const char *value, wchar_t out[256]) {
-    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value, -1, out, 256) == 0) {
-        wcscpy_s(out, 256, L"文字读取失败");
+/* 编码转换留在内部，页面和数据均使用 UTF-8 char 字符串。 */
+static void windowText(const char *value, wchar_t text[1024]) {
+    if (!value || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value, -1, text, 1024) == 0) {
+        wcscpy_s(text, 1024, L"文字读取失败");
     }
+}
+
+void label(int x, int y, const char *value, int size, COLORREF color, bool bold) {
+    wchar_t text[1024];
+    windowText(value, text);
+    font(size, bold);
+    settextcolor(color);
+    outtextxy(x, y, text);
+}
+
+void textIn(RECT r, const char *value, int size, COLORREF color, UINT format, bool bold) {
+    wchar_t text[1024];
+    windowText(value, text);
+    font(size, bold);
+    settextcolor(color);
+    drawtext(text, &r, format | DT_NOPREFIX);
+}
+
+/* 页面传入普通 char 文本，在 Windows 接口处统一转换。 */
+static int textWidth(const char *value) {
+    wchar_t text[1024];
+    windowText(value, text);
+    return textwidth(text);
+}
+
+int showMessage(HWND window, const char *message, const char *title, UINT type) {
+    wchar_t text[1024], caption[1024];
+    windowText(message, text);
+    windowText(title, caption);
+    return MessageBoxW(window, text, caption, type);
 }
 
 void card(RECT r, COLORREF color, int radius) {
@@ -55,7 +85,7 @@ void card(RECT r, COLORREF color, int radius) {
     solidroundrect(r.left, r.top, r.right, r.bottom, radius, radius);
 }
 
-void button(GuiState *state, RECT r, const wchar_t *value, bool selected) {
+void button(GuiState *state, RECT r, const char *value, bool selected) {
     bool hover = inside(r, state->mouseX, state->mouseY);
     COLORREF background = WHITE;
     if (selected) {
@@ -65,23 +95,32 @@ void button(GuiState *state, RECT r, const wchar_t *value, bool selected) {
     }
     card(r, background, 4);
     setlinestyle(PS_SOLID, 1);
-    setlinecolor(selected ? PRIMARY : EDGE);
+    COLORREF borderColor = EDGE;
+    COLORREF textColor = INK;
+    if (selected) {
+        borderColor = PRIMARY;
+        textColor = PRIMARY;
+    }
+    setlinecolor(borderColor);
     roundrect(r.left, r.top, r.right, r.bottom, 4, 4);
-    textIn(
-        r, value, 14, selected ? PRIMARY : INK, DT_CENTER | DT_VCENTER | DT_SINGLELINE, selected);
+    textIn(r, value, 14, textColor, DT_CENTER | DT_VCENTER | DT_SINGLELINE, selected);
 }
 
-RECT moduleRect(const GuiState *state, int page) {
+static RECT moduleRect(const GuiState *state, int page) {
     const int offsets[] = {244, 146}, widths[] = {80, 64};
     return box(state->width - 16 - offsets[page], 20, widths[page], 32);
 }
 
-RECT resetRect(const GuiState *state) {
+static RECT resetRect(const GuiState *state) {
     return box(state->width - 90, 20, 74, 32);
 }
 
-static void headerButton(GuiState *state, RECT r, const wchar_t *title, bool selected) {
-    card(r, selected || inside(r, state->mouseX, state->mouseY) ? RGB(36, 78, 119) : HEADER, 4);
+static void headerButton(GuiState *state, RECT r, const char *title, bool selected) {
+    COLORREF background = HEADER;
+    if (selected || inside(r, state->mouseX, state->mouseY)) {
+        background = RGB(36, 78, 119);
+    }
+    card(r, background, 4);
     textIn(r, title, 14, WHITE, DT_CENTER | DT_VCENTER | DT_SINGLELINE, selected);
     if (selected) {
         setlinecolor(RGB(133, 190, 255));
@@ -107,11 +146,11 @@ static bool exeFilePath(const wchar_t *relative, wchar_t path[MAX_PATH]) {
     if (n == 0 || n >= MAX_PATH) {
         return false;
     }
-    slash = wcsrchr(path, L'\\');
+    slash = wcsrchr(path, '\\');
     if (slash == NULL) {
         return false;
     }
-    slash[1] = L'\0';
+    slash[1] = '\0';
     return wcscat_s(path, MAX_PATH, relative) == 0;
 }
 
@@ -127,14 +166,14 @@ const Point *pointByNum(const GuiState *state, int num) {
 }
 
 /* 绘制、鼠标命中、缩放锚点全部使用同一个原图坐标变换。 */
-POINT screenPoint(const GuiState *state, const Point *point) {
+static POINT screenPoint(const GuiState *state, const Point *point) {
     POINT p;
     p.x = (LONG)lround(state->originX + point->x * state->scale);
     p.y = (LONG)lround(state->originY + point->y * state->scale);
     return p;
 }
 
-bool imagePoint(const GuiState *state, int x, int y, POINT *point) {
+static bool imagePoint(const GuiState *state, int x, int y, POINT *point) {
     double imageX, imageY;
     if (!inside(state->mapRect, x, y) || state->scale <= 0) {
         return false;
@@ -149,7 +188,7 @@ bool imagePoint(const GuiState *state, int x, int y, POINT *point) {
     return true;
 }
 
-void constrainMap(GuiState *state) {
+static void constrainMap(GuiState *state) {
     double width = CAMPUS_IMAGE_WIDTH * state->scale;
     double height = CAMPUS_IMAGE_HEIGHT * state->scale;
     double viewWidth = state->mapRect.right - state->mapRect.left;
@@ -157,28 +196,48 @@ void constrainMap(GuiState *state) {
     if (width <= viewWidth) {
         state->originX = state->mapRect.left + (viewWidth - width) / 2;
     } else {
-        state->originX =
-            fmax(state->mapRect.right - width, fmin(state->mapRect.left, state->originX));
+        /* 放大后限制拖动范围，避免把整张地图拖出显示区域。 */
+        if (state->originX > state->mapRect.left) {
+            state->originX = state->mapRect.left;
+        }
+        if (state->originX < state->mapRect.right - width) {
+            state->originX = state->mapRect.right - width;
+        }
     }
     if (height <= viewHeight) {
         state->originY = state->mapRect.top + (viewHeight - height) / 2;
     } else {
-        state->originY =
-            fmax(state->mapRect.bottom - height, fmin(state->mapRect.top, state->originY));
+        if (state->originY > state->mapRect.top) {
+            state->originY = state->mapRect.top;
+        }
+        if (state->originY < state->mapRect.bottom - height) {
+            state->originY = state->mapRect.bottom - height;
+        }
     }
 }
 
-void fitMap(GuiState *state) {
-    state->scale = state->fitScale =
-        fmin((double)(state->mapRect.right - state->mapRect.left) / CAMPUS_IMAGE_WIDTH,
-            (double)(state->mapRect.bottom - state->mapRect.top) / CAMPUS_IMAGE_HEIGHT);
+static void fitMap(GuiState *state) {
+    double widthScale = (double)(state->mapRect.right - state->mapRect.left) / CAMPUS_IMAGE_WIDTH;
+    double heightScale = (double)(state->mapRect.bottom - state->mapRect.top) / CAMPUS_IMAGE_HEIGHT;
+    state->fitScale = widthScale;
+    if (heightScale < widthScale) {
+        state->fitScale = heightScale;
+    }
+    state->scale = state->fitScale;
     constrainMap(state);
 }
 
 static void zoomMap(GuiState *state, double factor, int x, int y) {
     double imageX = (x - state->originX) / state->scale;
     double imageY = (y - state->originY) / state->scale;
-    state->scale = fmax(state->fitScale, fmin(state->fitScale * 4, state->scale * factor));
+    double newScale = state->scale * factor;
+    if (newScale < state->fitScale) {
+        newScale = state->fitScale;
+    }
+    if (newScale > state->fitScale * 4) {
+        newScale = state->fitScale * 4;
+    }
+    state->scale = newScale;
     state->originX = x - imageX * state->scale;
     state->originY = y - imageY * state->scale;
     constrainMap(state);
@@ -210,7 +269,7 @@ static int hitPoint(const GuiState *state, int x, int y) {
 
 static void drawMarker(GuiState *state, const Point *point, int role) {
     POINT p = screenPoint(state, point);
-    wchar_t number[16];
+    char number[16];
     /* role：0 普通地点，1 起点，2 终点。 */
     int radius = 10;
     COLORREF color = PRIMARY;
@@ -231,18 +290,32 @@ static void drawMarker(GuiState *state, const Point *point, int role) {
     }
     setfillcolor(WHITE);
     solidcircle(p.x, p.y, radius + 3);
-    setfillcolor(role ? color : WHITE);
+    COLORREF background = WHITE;
+    if (role != 0) {
+        background = color;
+    }
+    setfillcolor(background);
     solidcircle(p.x, p.y, radius);
     setlinestyle(PS_SOLID, 1);
     setlinecolor(color);
     circle(p.x, p.y, radius);
     if (role && state->page != PAGE_ADMIN) {
-        wcscpy_s(number, 16, role == 1 ? L"起" : L"终");
+        if (role == 1) {
+            strcpy(number, "起");
+        } else {
+            strcpy(number, "终");
+        }
     } else {
-        swprintf_s(number, 16, L"%d", point->num);
+        snprintf(number, sizeof(number), "%d", point->num);
     }
-    textIn(box(p.x - radius, p.y - radius, radius * 2 + 1, radius * 2), number, role ? 15 : 11,
-        role ? WHITE : color, DT_CENTER | DT_VCENTER | DT_SINGLELINE, true);
+    int fontSize = 11;
+    COLORREF textColor = color;
+    if (role != 0) {
+        fontSize = 15;
+        textColor = WHITE;
+    }
+    textIn(box(p.x - radius, p.y - radius, radius * 2 + 1, radius * 2), number, fontSize, textColor,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE, true);
 }
 
 static void drawMap(GuiState *state) {
@@ -288,7 +361,7 @@ static void drawMap(GuiState *state) {
         }
         const Point *a = pointByNum(state, startNum);
         const Point *b = pointByNum(state, endNum);
-        if (a && b && map->road[a - map->points][b - map->points] > 0) {
+        if (a && b && getRoadDistance(state->service, startNum, endNum) > 0) {
             POINT p = screenPoint(state, a), q = screenPoint(state, b);
             setlinestyle(PS_SOLID, 5);
             setlinecolor(PRIMARY);
@@ -300,8 +373,13 @@ static void drawMap(GuiState *state) {
         const RouteResult *route = &state->routeOptions.routes[state->routeIndex];
         int pass;
         for (pass = 0; pass < 2; ++pass) {
-            setlinestyle(PS_SOLID, pass == 0 ? 9 : 5);
-            setlinecolor(pass == 0 ? WHITE : PRIMARY);
+            if (pass == 0) {
+                setlinestyle(PS_SOLID, 9);
+                setlinecolor(WHITE);
+            } else {
+                setlinestyle(PS_SOLID, 5);
+                setlinecolor(PRIMARY);
+            }
             for (i = 1; i < route->length; ++i) {
                 const Point *a = pointByNum(state, route->pointNums[i - 1]);
                 const Point *b = pointByNum(state, route->pointNums[i]);
@@ -328,11 +406,10 @@ static void drawMap(GuiState *state) {
     if (state->hoverNum && !state->dragged && !state->pickingPosition) {
         const Point *p = pointByNum(state, state->hoverNum);
         POINT pos = screenPoint(state, p);
-        wchar_t name[256];
+        const char *name = p->name;
         int x, y, width;
-        utf8Text(p->name, name);
         font(15, true);
-        width = textwidth(name) + 28;
+        width = textWidth(name) + 28;
         x = clampInt(pos.x - width / 2, r.left + 8, r.right - width - 8);
         y = clampInt(pos.y - 52, r.top + 8, r.bottom - 42);
         card(box(x, y, width, 34), INK, 8);
@@ -360,15 +437,21 @@ static void drawMap(GuiState *state) {
     card(box(r.left + 16, r.bottom - 52, 198, 36), WHITE, 10);
     setfillcolor(START_COLOR);
     solidcircle(r.left + 34, r.bottom - 34, 4);
-    label(r.left + 46, r.bottom - 45,
-        adminPage && state->adminTab == ADMIN_LOCATIONS ? L"选中" : L"起点", 14, INK, false);
-    setfillcolor(adminPage && state->adminTab == ADMIN_LOCATIONS ? PRIMARY : ORANGE);
+    const char *firstLabel = "起点";
+    const char *secondLabel = "终点";
+    COLORREF secondColor = ORANGE;
+    if (adminPage && state->adminTab == ADMIN_LOCATIONS) {
+        firstLabel = "选中";
+        secondLabel = "选定位置";
+        secondColor = PRIMARY;
+    }
+    label(r.left + 46, r.bottom - 45, firstLabel, 14, INK, false);
+    setfillcolor(secondColor);
     solidcircle(r.left + 106, r.bottom - 34, 4);
-    label(r.left + 118, r.bottom - 45,
-        adminPage && state->adminTab == ADMIN_LOCATIONS ? L"选定位置" : L"终点", 14, INK, false);
-    button(state, box(r.right - 166, r.bottom - 52, 38, 36), L"−", false);
-    button(state, box(r.right - 124, r.bottom - 52, 66, 36), L"适应", false);
-    button(state, box(r.right - 54, r.bottom - 52, 38, 36), L"+", false);
+    label(r.left + 118, r.bottom - 45, secondLabel, 14, INK, false);
+    button(state, box(r.right - 166, r.bottom - 52, 38, 36), "−", false);
+    button(state, box(r.right - 124, r.bottom - 52, 66, 36), "适应", false);
+    button(state, box(r.right - 54, r.bottom - 52, 38, 36), "+", false);
 }
 
 static void render(GuiState *state) {
@@ -383,15 +466,15 @@ static void render(GuiState *state) {
         StretchBlt(dc, 20, 10, 302, 48, GetImageHDC(state->logoImage), 0, 0,
             state->logoImage->getwidth(), state->logoImage->getheight(), SRCCOPY);
     } else {
-        label(20, 22, L"江西师范大学", 26, WHITE, true);
+        label(20, 22, "江西师范大学", 26, WHITE, true);
     }
     setlinecolor(RGB(65, 93, 124));
     setlinestyle(PS_SOLID, 1);
     line(342, 18, 342, 50);
-    label(362, 21, L"青山湖校区导航", 20, WHITE, false);
-    headerButton(state, moduleRect(state, PAGE_ROUTE), L"路线", state->page == PAGE_ROUTE);
-    headerButton(state, moduleRect(state, PAGE_ADMIN), L"管理", state->page == PAGE_ADMIN);
-    headerButton(state, resetRect(state), L"清空", false);
+    label(362, 21, "青山湖校区导航", 20, WHITE, false);
+    headerButton(state, moduleRect(state, PAGE_ROUTE), "路线", state->page == PAGE_ROUTE);
+    headerButton(state, moduleRect(state, PAGE_ADMIN), "管理", state->page == PAGE_ADMIN);
+    headerButton(state, resetRect(state), "清空", false);
     if (state->page == PAGE_ADMIN && isCampusAdmin(state->service) && state->showAdminList) {
         drawAdminList(state);
     } else {
@@ -409,7 +492,7 @@ static void render(GuiState *state) {
     state->needsRedraw = false;
 }
 
-bool isMapControl(const GuiState *state, int x, int y) {
+static bool isMapControl(const GuiState *state, int x, int y) {
     if (state->page == PAGE_ADMIN && isCampusAdmin(state->service)) {
         if (state->showAdminList) {
             return true;
@@ -436,7 +519,10 @@ static bool handleHeaderClick(GuiState *state, int x, int y) {
             return true;
         }
         state->page = page;
-        state->activeField = !state->startNum ? 0 : 1;
+        state->activeField = 0;
+        if (state->startNum != 0) {
+            state->activeField = 1;
+        }
         state->chooserOpen = false;
         configureAdminForm(state);
         return true;
@@ -455,7 +541,7 @@ static bool handleHeaderClick(GuiState *state, int x, int y) {
         if (state->adminTab == ADMIN_LOCATIONS) {
             resetAdminPoint(state);
         }
-        adminMessage(state, L"", false);
+        adminMessage(state, "", false);
         configureAdminForm(state);
     }
     return true;
@@ -481,7 +567,7 @@ static void handleMapClick(GuiState *state, int x, int y) {
                 state->pointDraft.y = position.y;
                 state->pointDraft.hasPosition = true;
                 state->pickingPosition = false;
-                adminMessage(state, L"位置已选定。", false);
+                adminMessage(state, "位置已选定。", false);
             }
             return;
         }
@@ -495,7 +581,7 @@ static void handleMapClick(GuiState *state, int x, int y) {
 }
 
 /* 控件先消费点击，最后才处理底图，避免一次点击同时选中记录和地图位置。 */
-void handleClick(GuiState *state, int x, int y) {
+static void handleClick(GuiState *state, int x, int y) {
     if (handleHeaderClick(state, x, y)) {
         return;
     }
@@ -518,7 +604,7 @@ void handleClick(GuiState *state, int x, int y) {
     handleMapClick(state, x, y);
 }
 
-void handleWindowMessage(GuiState *state, const ExMessage *m) {
+static void handleWindowMessage(GuiState *state, const ExMessage *m) {
     if (m->message >= WM_MOUSEFIRST && m->message <= WM_MOUSELAST) {
         state->mouseX = m->x;
         state->mouseY = m->y;
@@ -549,8 +635,10 @@ void handleWindowMessage(GuiState *state, const ExMessage *m) {
             }
             state->lastX = m->x;
             state->lastY = m->y;
-            state->hoverNum =
-                state->page == PAGE_ADMIN && state->showAdminList ? 0 : hitPoint(state, m->x, m->y);
+            state->hoverNum = 0;
+            if (state->page != PAGE_ADMIN || !state->showAdminList) {
+                state->hoverNum = hitPoint(state, m->x, m->y);
+            }
             break;
         case WM_LBUTTONUP:
             if (state->mouseDown) {
@@ -560,20 +648,27 @@ void handleWindowMessage(GuiState *state, const ExMessage *m) {
                 handleClick(state, m->x, m->y);
             }
             state->mouseDown = state->dragged = false;
-            state->hoverNum =
-                state->page == PAGE_ADMIN && state->showAdminList ? 0 : hitPoint(state, m->x, m->y);
+            state->hoverNum = 0;
+            if (state->page != PAGE_ADMIN || !state->showAdminList) {
+                state->hoverNum = hitPoint(state, m->x, m->y);
+            }
             break;
-        case WM_MOUSEWHEEL:
+        case WM_MOUSEWHEEL: {
+            int scrollStep = 2;
+            if (m->wheel > 0) {
+                scrollStep = -2;
+            }
             if (state->page == PAGE_ADMIN && isCampusAdmin(state->service) &&
                 state->showAdminList && inside(state->mapRect, m->x, m->y)) {
-                state->adminScroll += m->wheel > 0 ? -2 : 2;
+                state->adminScroll += scrollStep;
             } else if (inside(state->mapRect, m->x, m->y)) {
                 zoomMap(state, pow(1.2, (double)m->wheel / WHEEL_DELTA), m->x, m->y);
                 state->hoverNum = hitPoint(state, m->x, m->y);
             } else if (state->chooserOpen) {
-                state->listScroll += m->wheel > 0 ? -2 : 2;
+                state->listScroll += scrollStep;
             }
             break;
+        }
         case WM_KEYDOWN:
             if (m->vkcode == VK_ESCAPE) {
                 state->chooserOpen = false;
@@ -603,17 +698,17 @@ int runCampusGui(void) {
     ExMessage message;
     state.service = createCampusService();
     if (state.service == NULL || !startCampusService(state.service, NULL)) {
-        MessageBoxW(NULL,
-            L"启动失败。请检查 EXE 同目录的 campus.txt 和 campus.txt.kinds "
-            L"是否完整、格式正确且相互匹配。",
-            L"校园导航", MB_OK | MB_ICONERROR);
+        showMessage(NULL,
+            "启动失败。请检查 EXE 同目录的 campus.txt 和 campus.txt.kinds "
+            "是否完整、格式正确且相互匹配。",
+            "校园导航", MB_OK | MB_ICONERROR);
         destroyCampusService(state.service);
         return 1;
     }
     if (!exeFilePath(L"assets\\campus-plan.jpg", path) || loadimage(&mapImage, path) != NO_ERROR ||
         mapImage.getwidth() != CAMPUS_IMAGE_WIDTH || mapImage.getheight() != CAMPUS_IMAGE_HEIGHT) {
-        MessageBoxW(NULL, L"无法读取 1575 × 1191 校园底图。请将 assets 文件夹与 EXE 一起保留。",
-            L"校园导航", MB_OK | MB_ICONERROR);
+        showMessage(NULL, "无法读取 1575 × 1191 校园底图。请将 assets 文件夹与 EXE 一起保留。",
+            "校园导航", MB_OK | MB_ICONERROR);
         destroyCampusService(state.service);
         return 1;
     }
@@ -635,7 +730,7 @@ int runCampusGui(void) {
         return 1;
     }
     if (!initCampusForm(&state.form, state.window)) {
-        MessageBoxW(state.window, L"管理输入组件初始化失败。", L"启动失败", MB_OK | MB_ICONERROR);
+        showMessage(state.window, "管理输入组件初始化失败。", "启动失败", MB_OK | MB_ICONERROR);
         closegraph();
         destroyCampusService(state.service);
         return 1;

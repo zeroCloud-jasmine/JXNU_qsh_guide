@@ -40,21 +40,19 @@ int getPointKind(const CampusService *service, int num);
 int countLandmarks(const CampusService *service);
 bool getServicePoint(const CampusService *service, int num, Point *point);
 int getAdjacentRoads(const CampusService *service, int num, RoadInfo roads[MAX_POINTS]);
+/* 返回已录入的道路米数；无路或编号无效返回 -1，同一地点返回 0。 */
+int getRoadDistance(const CampusService *service, int firstNum, int secondNum);
 
 /* 以下修改操作由业务层统一检查登录权限，失败时不改动地图。 */
 int addServiceLocation(CampusService *service, Point point, int kind);
 int editServiceLocation(CampusService *service, int num, Point point, int kind);
 int removeServiceLocation(CampusService *service, int num);
-int createServiceRoad(CampusService *service, int first, int second, int meters);
-int editServiceRoad(CampusService *service, int first, int second, int meters);
-int removeServiceRoad(CampusService *service, int first, int second);
 /* 同一物理路段只保存一次；不同道路通过不同途经节点链表示。
    整条链预先校验，失败不修改。新增复用共有路段，但至少要有一段新路。 */
 int estimateServiceRoadMeters(const CampusService *service, int first, int second);
 int createServiceRoadChain(CampusService *service, const int *nums, int count);
 int recalculateServiceRoadChain(CampusService *service, const int *nums, int count);
 int removeServiceRoadChain(CampusService *service, const int *nums, int count);
-int recalculateCampusRoads(CampusService *service);
 
 /* 地图与分类均写入成功才清除未保存标记；失败仍可重试。 */
 int saveCampusService(CampusService *service);

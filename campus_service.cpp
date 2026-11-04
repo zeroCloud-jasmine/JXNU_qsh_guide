@@ -185,12 +185,7 @@ static bool copyMatchingKinds(
 
 static bool readKinds(
     const char *path, const CampusMap *map, const char *digest, int kinds[MAX_POINTS]) {
-    wchar_t *wide = campusWidePath(path);
-    if (wide == NULL) {
-        return false;
-    }
-    FILE *file = _wfopen(wide, L"rb");
-    free(wide);
+    FILE *file = campusOpenRead(path);
     if (file == NULL) {
         return false;
     }
@@ -303,11 +298,9 @@ bool startCampusService(CampusService *service, const char *mapPath) {
     free(service->kindPath);
     service->path = path;
     service->kindPath = NULL;
-    wchar_t *wide = campusWidePath(path);
-    if (wide == NULL) {
+    if (path == NULL) {
         return false;
     }
-    free(wide);
     service->kindPath = (char *)malloc(strlen(path) + 7);
     if (service->kindPath == NULL) {
         return false;
@@ -420,6 +413,15 @@ int getAdjacentRoads(const CampusService *service, int num, RoadInfo roads[MAX_P
     return count;
 }
 
+int getRoadDistance(const CampusService *service, int firstNum, int secondNum) {
+    int firstIndex = servicePointIndex(service, firstNum);
+    int secondIndex = servicePointIndex(service, secondNum);
+    if (firstIndex < 0 || secondIndex < 0) {
+        return -1;
+    }
+    return service->map.road[firstIndex][secondIndex];
+}
+
 int addServiceLocation(CampusService *service, Point point, int kind) {
     if (!isCampusAdmin(service)) {
         return SERVICE_NOT_LOGGED_IN;
@@ -470,7 +472,8 @@ int editServiceLocation(CampusService *service, int num, Point point, int kind) 
     if (moved) {
         for (int i = 0; i < service->map.count; ++i) {
             if (meters[i] > 0) {
-                service->map.road[index][i] = service->map.road[i][index] = meters[i];
+                service->map.road[index][i] = meters[i];
+                service->map.road[i][index] = meters[i];
             }
         }
     }
@@ -492,39 +495,6 @@ int removeServiceLocation(CampusService *service, int num) {
         return SERVICE_INVALID_POINT;
     }
     service->kinds[index] = last;
-    service->hasUnsavedChanges = true;
-    return SERVICE_OK;
-}
-
-int createServiceRoad(CampusService *service, int first, int second, int meters) {
-    if (!isCampusAdmin(service)) {
-        return SERVICE_NOT_LOGGED_IN;
-    }
-    if (!addRoad(first, second, meters, &service->map)) {
-        return SERVICE_INVALID_ROAD;
-    }
-    service->hasUnsavedChanges = true;
-    return SERVICE_OK;
-}
-
-int editServiceRoad(CampusService *service, int first, int second, int meters) {
-    if (!isCampusAdmin(service)) {
-        return SERVICE_NOT_LOGGED_IN;
-    }
-    if (!updateRoadDistance(first, second, &service->map, meters)) {
-        return SERVICE_INVALID_ROAD;
-    }
-    service->hasUnsavedChanges = true;
-    return SERVICE_OK;
-}
-
-int removeServiceRoad(CampusService *service, int first, int second) {
-    if (!isCampusAdmin(service)) {
-        return SERVICE_NOT_LOGGED_IN;
-    }
-    if (!deleteRoad(first, second, &service->map)) {
-        return SERVICE_INVALID_ROAD;
-    }
     service->hasUnsavedChanges = true;
     return SERVICE_OK;
 }
@@ -551,6 +521,7 @@ static int changeRoadChain(CampusService *service, const int *nums, int count, i
         return SERVICE_INVALID_ROAD;
     }
     int indices[MAX_POINTS], meters[MAX_POINTS], newSegments = 0;
+    /* 第一步：确认所有编号存在，且没有重复地点。 */
     for (int i = 0; i < count; ++i) {
         indices[i] = servicePointIndex(service, nums[i]);
         if (indices[i] < 0) {
@@ -561,9 +532,9 @@ static int changeRoadChain(CampusService *service, const int *nums, int count, i
                 return SERVICE_INVALID_ROAD;
             }
         }
-        if (i == 0) {
-            continue;
-        }
+    }
+    /* 第二步：检查相邻两点组成的每个路段，暂存修改后的米数。 */
+    for (int i = 1; i < count; i++) {
         int firstIndex = indices[i - 1], secondIndex = indices[i];
         bool exists = service->map.road[firstIndex][secondIndex] > 0;
         if (!exists) {
@@ -574,6 +545,9 @@ static int changeRoadChain(CampusService *service, const int *nums, int count, i
         }
         if (action == CHAIN_DELETE) {
             meters[i] = -1;
+        } else if (action == CHAIN_ADD && exists) {
+            /* 新道路复用旧路段时，保留已经录入的米数。 */
+            meters[i] = service->map.road[firstIndex][secondIndex];
         } else {
             meters[i] = estimateRoadMeters(
                 &service->map.points[firstIndex], &service->map.points[secondIndex]);
@@ -585,6 +559,7 @@ static int changeRoadChain(CampusService *service, const int *nums, int count, i
     if (action == CHAIN_ADD && newSegments == 0) {
         return SERVICE_INVALID_ROAD;
     }
+    /* 第三步：整条道路都通过检查后，再一起修改地图。 */
     for (int i = 1; i < count; ++i) {
         int firstIndex = indices[i - 1], secondIndex = indices[i];
         service->map.road[firstIndex][secondIndex] = meters[i];
@@ -606,37 +581,6 @@ int removeServiceRoadChain(CampusService *service, const int *nums, int count) {
     return changeRoadChain(service, nums, count, CHAIN_DELETE);
 }
 
-int recalculateCampusRoads(CampusService *service) {
-    if (!isCampusAdmin(service)) {
-        return SERVICE_NOT_LOGGED_IN;
-    }
-    for (int i = 0; i < service->map.count; ++i) {
-        for (int j = i + 1; j < service->map.count; ++j) {
-            if (service->map.road[i][j] > 0 &&
-                estimateRoadMeters(&service->map.points[i], &service->map.points[j]) <= 0) {
-                return SERVICE_INVALID_ROAD;
-            }
-        }
-    }
-    bool any = false;
-    for (int i = 0; i < service->map.count; ++i) {
-        for (int j = i + 1; j < service->map.count; ++j) {
-            if (service->map.road[i][j] <= 0) {
-                continue;
-            }
-            int meters = estimateRoadMeters(&service->map.points[i], &service->map.points[j]);
-            if (service->map.road[i][j] != meters) {
-                any = true;
-            }
-            service->map.road[i][j] = service->map.road[j][i] = meters;
-        }
-    }
-    if (any) {
-        service->hasUnsavedChanges = true;
-    }
-    return SERVICE_OK;
-}
-
 int saveCampusService(CampusService *service) {
     if (!isCampusAdmin(service)) {
         return SERVICE_NOT_LOGGED_IN;
@@ -655,14 +599,7 @@ int saveCampusService(CampusService *service) {
     if (!campusAtomicWrite(service->kindPath, writeKindFile, &context)) {
         return SERVICE_SAVE_FAILED;
     }
-    wchar_t *wide = campusWidePath(service->path);
-    DWORD attributes = INVALID_FILE_ATTRIBUTES;
-    if (wide != NULL) {
-        attributes = GetFileAttributesW(wide);
-    }
-    free(wide);
-    bool exists =
-        attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+    bool exists = campusFileExists(service->path);
     if (strcmp(current.digest, service->saved.digest) != 0 || !exists) {
         if (!saveMapToFile(&service->map, service->path)) {
             return SERVICE_SAVE_FAILED;

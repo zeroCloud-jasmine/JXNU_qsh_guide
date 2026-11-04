@@ -12,114 +12,6 @@
 #include <windows.h> /* 获取程序目录、处理中文路径及替换文件。 */
 #include <wchar.h>   /* wcsrchr 等宽字符串函数。 */
 
-wchar_t *campusWidePath(const char *path) {
-    if (path == NULL || path[0] == '\0') {
-        return NULL;
-    }
-    int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
-    if (size <= 1) {
-        return NULL;
-    }
-    wchar_t *wide = (wchar_t *)malloc((size_t)size * sizeof(wchar_t));
-    if (wide == NULL) {
-        return NULL;
-    }
-    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, size)) {
-        free(wide);
-        return NULL;
-    }
-    return wide;
-}
-
-char *campusDefaultMapPath(void) {
-    wchar_t *wide = (wchar_t *)malloc(32768 * sizeof(wchar_t));
-    if (wide == NULL) {
-        return NULL;
-    }
-    DWORD length = GetModuleFileNameW(NULL, wide, 32768);
-    if (length == 0 || length >= 32768) {
-        free(wide);
-        return NULL;
-    }
-    wchar_t *slash = wcsrchr(wide, L'\\');
-    if (slash == NULL || (size_t)(slash - wide) + 12 >= 32768) {
-        free(wide);
-        return NULL;
-    }
-    wcscpy(slash + 1, L"campus.txt");
-    int size = WideCharToMultiByte(CP_UTF8, 0, wide, -1, NULL, 0, NULL, NULL);
-    char *path = NULL;
-    if (size > 1) {
-        path = (char *)malloc((size_t)size);
-    }
-    if (path != NULL && !WideCharToMultiByte(CP_UTF8, 0, wide, -1, path, size, NULL, NULL)) {
-        free(path);
-        path = NULL;
-    }
-    free(wide);
-    return path;
-}
-
-/* 先写同目录临时文件，成功关闭后再替换原文件，避免保存失败截断校园数据。 */
-bool campusAtomicWrite(const char *path, CampusFileWriter writer, void *context) {
-    if (writer == NULL) {
-        return false;
-    }
-    wchar_t *wide = campusWidePath(path);
-    if (wide == NULL) {
-        return false;
-    }
-    wchar_t *absolute = (wchar_t *)malloc(32768 * sizeof(wchar_t));
-    if (absolute == NULL) {
-        free(wide);
-        return false;
-    }
-    DWORD length = GetFullPathNameW(wide, 32768, absolute, NULL);
-    free(wide);
-    if (length == 0 || length >= 32768) {
-        free(absolute);
-        return false;
-    }
-    wchar_t *slash = wcsrchr(absolute, L'\\');
-    if (slash == NULL) {
-        free(absolute);
-        return false;
-    }
-    wchar_t saved = slash[1];
-    slash[1] = L'\0';
-    wchar_t temporary[MAX_PATH];
-    bool created = GetTempFileNameW(absolute, L"cmp", 0, temporary) != 0;
-    slash[1] = saved;
-    if (!created) {
-        free(absolute);
-        return false;
-    }
-    FILE *fp = _wfopen(temporary, L"wb");
-    if (fp == NULL) {
-        DeleteFileW(temporary);
-        free(absolute);
-        return false;
-    }
-    bool success = writer(fp, context);
-    if (ferror(fp) || fflush(fp) != 0) {
-        success = false;
-    }
-    if (success && _commit(_fileno(fp)) != 0) {
-        success = false;
-    }
-    if (fclose(fp) != 0) {
-        success = false;
-    }
-    if (success) {
-        success = MoveFileExW(
-                      temporary, absolute, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
-    }
-    if (!success) {
-        DeleteFileW(temporary);
-    }
-    free(absolute);
-    return success;
-}
 
 static bool validCount(const CampusMap *map) {
     return map != NULL && map->count >= 0 && map->count <= MAX_POINTS;
@@ -182,7 +74,6 @@ bool validateMap(const CampusMap *map) {
 CampusMap initMap(void) {
     CampusMap map = {0};
 
-    map.count = 0;
     for (int i = 0; i < MAX_POINTS; i++) {
         for (int j = 0; j < MAX_POINTS; j++) {
             if (i == j) {
@@ -230,9 +121,8 @@ bool addRoad(int num1, int num2, int dis, CampusMap *map) {
     if (num1 == num2 || dis <= 0) {
         return false;
     }
-    int index1 = -1, index2 = -1;
-    index1 = findIndexByNum(num1, map);
-    index2 = findIndexByNum(num2, map);
+    int index1 = findIndexByNum(num1, map);
+    int index2 = findIndexByNum(num2, map);
     if (index1 == -1 || index2 == -1) {
         return false;
     }
@@ -248,9 +138,8 @@ bool deleteRoad(int num1, int num2, CampusMap *map) {
     if (num1 == num2) {
         return false;
     }
-    int index1 = -1, index2 = -1;
-    index1 = findIndexByNum(num1, map);
-    index2 = findIndexByNum(num2, map);
+    int index1 = findIndexByNum(num1, map);
+    int index2 = findIndexByNum(num2, map);
     if (index1 == -1 || index2 == -1) {
         return false;
     }
@@ -269,9 +158,8 @@ bool updateRoadDistance(int num1, int num2, CampusMap *map, int dis) {
     if (dis <= 0) {
         return false;
     }
-    int index1 = -1, index2 = -1;
-    index1 = findIndexByNum(num1, map);
-    index2 = findIndexByNum(num2, map);
+    int index1 = findIndexByNum(num1, map);
+    int index2 = findIndexByNum(num2, map);
     if (index1 == -1 || index2 == -1) {
         return false;
     }
@@ -285,8 +173,7 @@ bool updateRoadDistance(int num1, int num2, CampusMap *map, int dis) {
 }
 
 bool findRoad(int num, CampusMap *map) {
-    int index = -1;
-    index = findIndexByNum(num, map);
+    int index = findIndexByNum(num, map);
     if (index == -1) {
         return false;
     }
@@ -408,7 +295,8 @@ void printRoad(CampusMap *map, FILE *fp) {
     }
 }
 
-static bool writeMap(CampusMap *map, FILE *fp) {
+static bool writeMapFile(FILE *fp, void *context) {
+    CampusMap *map = (CampusMap *)context;
     if (fprintf(fp, "%d\n", map->count) < 0) {
         return false;
     }
@@ -527,10 +415,6 @@ static bool readMap(FILE *fp, CampusMap *map) {
     return ferror(fp) == 0 && validateMap(map);
 }
 
-static bool writeMapFile(FILE *fp, void *context) {
-    return writeMap((CampusMap *)context, fp);
-}
-
 bool saveMapToFile(CampusMap *map, const char *path) {
     return validateMap(map) && campusAtomicWrite(path, writeMapFile, map);
 }
@@ -539,30 +423,19 @@ bool loadMapFromFile(CampusMap *map, const char *path) {
     if (map == NULL) {
         return false;
     }
-    wchar_t *wide = campusWidePath(path);
-    if (wide == NULL) {
-        return false;
-    }
-    FILE *fp = _wfopen(wide, L"rb");
-    free(wide);
+    FILE *fp = campusOpenRead(path);
     if (fp == NULL) {
         return false;
     }
-    CampusMap *temporary = (CampusMap *)malloc(sizeof(CampusMap));
-    if (temporary == NULL) {
-        fclose(fp);
-        return false;
-    }
-    *temporary = initMap();
-    bool success = readMap(fp, temporary);
+    CampusMap temporary = initMap();
+    bool success = readMap(fp, &temporary);
     if (fclose(fp) != 0) {
         success = false;
     }
     if (success) {
         /* 完整读取、校验和关闭成功后，再替换调用者的地图。 */
-        *map = *temporary;
+        *map = temporary;
     }
-    free(temporary);
     return success;
 }
 
@@ -577,5 +450,135 @@ bool loadMap(CampusMap *map) {
     char *path = campusDefaultMapPath();
     bool success = path != NULL && loadMapFromFile(map, path);
     free(path);
+    return success;
+}
+
+/* 以下是 Windows 文件工具，负责中文路径与安全替换文件。 */
+static wchar_t *campusWidePath(const char *path) {
+    if (path == NULL || path[0] == '\0') {
+        return NULL;
+    }
+    int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    if (size <= 1) {
+        return NULL;
+    }
+    wchar_t *wide = (wchar_t *)malloc((size_t)size * sizeof(wchar_t));
+    if (wide == NULL) {
+        return NULL;
+    }
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, size)) {
+        free(wide);
+        return NULL;
+    }
+    return wide;
+}
+
+FILE *campusOpenRead(const char *path) {
+    wchar_t *wide = campusWidePath(path);
+    if (wide == NULL) {
+        return NULL;
+    }
+    FILE *file = _wfopen(wide, L"rb");
+    free(wide);
+    return file;
+}
+
+bool campusFileExists(const char *path) {
+    wchar_t *wide = campusWidePath(path);
+    if (wide == NULL) {
+        return false;
+    }
+    DWORD attributes = GetFileAttributesW(wide);
+    free(wide);
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
+char *campusDefaultMapPath(void) {
+    wchar_t *wide = (wchar_t *)malloc(32768 * sizeof(wchar_t));
+    if (wide == NULL) {
+        return NULL;
+    }
+    DWORD length = GetModuleFileNameW(NULL, wide, 32768);
+    if (length == 0 || length >= 32768) {
+        free(wide);
+        return NULL;
+    }
+    wchar_t *slash = wcsrchr(wide, L'\\');
+    if (slash == NULL || (size_t)(slash - wide) + 12 >= 32768) {
+        free(wide);
+        return NULL;
+    }
+    wcscpy(slash + 1, L"campus.txt");
+    int size = WideCharToMultiByte(CP_UTF8, 0, wide, -1, NULL, 0, NULL, NULL);
+    char *path = NULL;
+    if (size > 1) {
+        path = (char *)malloc((size_t)size);
+    }
+    if (path != NULL && !WideCharToMultiByte(CP_UTF8, 0, wide, -1, path, size, NULL, NULL)) {
+        free(path);
+        path = NULL;
+    }
+    free(wide);
+    return path;
+}
+
+/* 先写同目录临时文件，成功关闭后再替换原文件，避免保存失败截断校园数据。 */
+bool campusAtomicWrite(const char *path, CampusFileWriter writer, void *context) {
+    if (writer == NULL) {
+        return false;
+    }
+    wchar_t *wide = campusWidePath(path);
+    if (wide == NULL) {
+        return false;
+    }
+    wchar_t *absolute = (wchar_t *)malloc(32768 * sizeof(wchar_t));
+    if (absolute == NULL) {
+        free(wide);
+        return false;
+    }
+    DWORD length = GetFullPathNameW(wide, 32768, absolute, NULL);
+    free(wide);
+    if (length == 0 || length >= 32768) {
+        free(absolute);
+        return false;
+    }
+    wchar_t *slash = wcsrchr(absolute, L'\\');
+    if (slash == NULL) {
+        free(absolute);
+        return false;
+    }
+    wchar_t saved = slash[1];
+    slash[1] = L'\0';
+    wchar_t temporary[MAX_PATH];
+    bool created = GetTempFileNameW(absolute, L"cmp", 0, temporary) != 0;
+    slash[1] = saved;
+    if (!created) {
+        free(absolute);
+        return false;
+    }
+    FILE *fp = _wfopen(temporary, L"wb");
+    if (fp == NULL) {
+        DeleteFileW(temporary);
+        free(absolute);
+        return false;
+    }
+    bool success = writer(fp, context);
+    if (ferror(fp) || fflush(fp) != 0) {
+        success = false;
+    }
+    if (success && _commit(_fileno(fp)) != 0) {
+        success = false;
+    }
+    if (fclose(fp) != 0) {
+        success = false;
+    }
+    if (success) {
+        success = MoveFileExW(
+                      temporary, absolute, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    }
+    if (!success) {
+        DeleteFileW(temporary);
+    }
+    free(absolute);
     return success;
 }

@@ -82,8 +82,11 @@ static void listPoints(const CampusService *service) {
     for (int i = 0; i < getCampusMap(service)->count; i++) {
         const Point p = getCampusMap(service)->points[i];
         if (isCampusAdmin(service) || getPointKind(service, p.num) == POINT_LANDMARK) {
-            printf("%d %s%s\n", p.num, p.name,
-                getPointKind(service, p.num) == POINT_JUNCTION ? "（道路辅助点）" : "");
+            const char *kindText = "";
+            if (getPointKind(service, p.num) == POINT_JUNCTION) {
+                kindText = "（道路辅助点）";
+            }
+            printf("%d %s%s\n", p.num, p.name, kindText);
         }
     }
 }
@@ -134,7 +137,10 @@ static void navigate(CampusService *service) {
     for (int i = 0; i < route.length; i++) {
         Point point = {0};
         getServicePoint(service, route.pointNums[i], &point);
-        printf("%s%d %s", i ? " → " : "", point.num, point.name);
+        if (i > 0) {
+            printf(" → ");
+        }
+        printf("%d %s", point.num, point.name);
     }
     /* 菜单是 1/2/3，交通方式常量是 0/1/2。 */
     double seconds = estimateTravelTime(route.totalMeters, choice - 1);
@@ -344,7 +350,11 @@ int runCampusConsole(void) {
             char user[100], password[100];
             if (readText("管理员账号：", user, sizeof(user)) &&
                 readText("密码：", password, sizeof(password))) {
-                printf("%s\n", loginAdmin(service, user, password) ? "登录成功。" : "登录失败。");
+                if (loginAdmin(service, user, password)) {
+                    printf("登录成功。\n");
+                } else {
+                    printf("登录失败。\n");
+                }
             }
         } else {
             adminAction(service, command);

@@ -8,8 +8,7 @@
 #define NAV_INVALID_START_NUM 3
 #define NAV_INVALID_END_NUM 4
 #define NAV_UNREACHABLE 5
-#define NAV_NUMERIC_OVERFLOW 6
-#define NAV_INTERNAL_ERROR 7
+#define NAV_INTERNAL_ERROR 6
 
 /* 交通方式使用 int，界面与控制台共用这些名称。 */
 #define TRAVEL_WALKING 0
@@ -54,10 +53,7 @@ RouteOptions initRouteOptions(void);
 
 /* length 为节点数，失败时空路线、totalMeters=-1。 */
 RouteResult findShortestRoute(int startNum, int endNum, const CampusMap *map);
-/* Yen 调用 Dijkstra 生成不重复、无环的路线，按总米数返回最多三条。
-   不足三条按实际数量返回；同点只有一条 0 米路线；查询不修改地图。 */
-RouteOptions findRouteOptions(int startNum, int endNum, const CampusMap *map);
-/* 推荐查询最多考察前 8 条无环路径，始终保留最短路线；备选最多多走 30%，
+/* Yen 调用 Dijkstra，最多考察前 8 条无环路径，始终保留最短路线；备选最多多走 30%，
    与已推荐路线的共用米数不超过较短路线的 85%，最终返回最多三条。 */
 RouteOptions findRecommendedRoutes(int startNum, int endNum, const CampusMap *map);
 /* 包含不可达条目（false/-1），整体仍可为 NAV_OK；按编号排序。

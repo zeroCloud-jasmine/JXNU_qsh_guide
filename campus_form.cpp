@@ -7,6 +7,7 @@
 #define FORM_FOCUS (WM_APP + 41)
 
 #define FIRST_EDIT_ID 200
+#define FORM_TEXT_CAPACITY 1024
 
 static const wchar_t FORM_PROPERTY[] = L"CampusGuide.Form";
 static const wchar_t EDIT_PROPERTY[] = L"CampusGuide.EditProc";
@@ -21,8 +22,15 @@ static LRESULT CALLBACK editWindowProc(HWND window, UINT message, WPARAM wParam,
         if (GetKeyState(VK_SHIFT) < 0) {
             direction = -1;
         }
-        for (int step = 1; step <= CAMPUS_FORM_FIELDS; ++step) {
-            int next = (current + step * direction + CAMPUS_FORM_FIELDS) % CAMPUS_FORM_FIELDS;
+        int next = current;
+        for (int step = 0; step < CAMPUS_FORM_FIELDS; step++) {
+            next += direction;
+            if (next < 0) {
+                next = CAMPUS_FORM_FIELDS - 1;
+            }
+            if (next >= CAMPUS_FORM_FIELDS) {
+                next = 0;
+            }
             if (form->inputs[next] && IsWindowVisible(form->inputs[next])) {
                 SetFocus(form->inputs[next]);
                 SendMessageW(form->inputs[next], EM_SETSEL, 0, -1);
@@ -32,8 +40,8 @@ static LRESULT CALLBACK editWindowProc(HWND window, UINT message, WPARAM wParam,
         return 0;
     }
     if (form && message == WM_KEYDOWN && wParam == VK_RETURN) {
-        /* 0 表示无提交事件，因此输入框下标加一后再交给主循环。 */
-        InterlockedExchange(&form->submitted, GetDlgCtrlID(window) - FIRST_EDIT_ID + 1);
+        /* 直接记录按回车的输入框下标，-1 表示还没有回车事件。 */
+        InterlockedExchange(&form->submitted, GetDlgCtrlID(window) - FIRST_EDIT_ID);
         return 0;
     }
     if (message == WM_CHAR && (wParam == L'\t' || wParam == L'\r' || wParam == L'\n')) {
@@ -131,6 +139,7 @@ bool initCampusForm(CampusForm *form, HWND window) {
         return false;
     }
     memset(form, 0, sizeof(*form));
+    form->submitted = -1;
     form->window = window;
     form->font = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH,
@@ -180,22 +189,36 @@ void destroyCampusForm(CampusForm *form) {
     memset(form, 0, sizeof(*form));
 }
 
-bool getCampusField(CampusForm *form, int field, wchar_t *text, int capacity) {
-    if (!form || field < 0 || field >= CAMPUS_FORM_FIELDS || !form->inputs[field] || !text ||
-        capacity < 1) {
-        return false;
-    }
-    if (GetWindowTextLengthW(form->inputs[field]) >= capacity) {
-        return false;
-    }
-    text[0] = L'\0';
-    GetWindowTextW(form->inputs[field], text, capacity);
-    return true;
+/* 只有原生输入框内部使用宽字符串，页面统一读写 char。 */
+static bool formText(const char *text, wchar_t wide[FORM_TEXT_CAPACITY]) {
+    return text && MultiByteToWideChar(
+                       CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, wide, FORM_TEXT_CAPACITY) > 0;
 }
 
-void setCampusField(CampusForm *form, int field, const wchar_t *text) {
-    if (form && field >= 0 && field < CAMPUS_FORM_FIELDS && form->inputs[field]) {
-        SetWindowTextW(form->inputs[field], text);
+bool getCampusField(CampusForm *form, int field, char *text, int capacity) {
+    if (!text || capacity < 1) {
+        return false;
+    }
+    text[0] = '\0';
+    if (!form || field < 0 || field >= CAMPUS_FORM_FIELDS || !form->inputs[field] ||
+        GetWindowTextLengthW(form->inputs[field]) >= FORM_TEXT_CAPACITY) {
+        return false;
+    }
+    wchar_t wide[FORM_TEXT_CAPACITY] = {0};
+    GetWindowTextW(form->inputs[field], wide, FORM_TEXT_CAPACITY);
+    int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, NULL, 0, NULL, NULL);
+    bool ok = bytes > 0 && bytes <= capacity &&
+              WideCharToMultiByte(
+                  CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, text, capacity, NULL, NULL) > 0;
+    SecureZeroMemory(wide, sizeof(wide));
+    return ok;
+}
+
+void setCampusField(CampusForm *form, int field, const char *text) {
+    wchar_t wide[FORM_TEXT_CAPACITY];
+    if (form && field >= 0 && field < CAMPUS_FORM_FIELDS && form->inputs[field] &&
+        formText(text, wide)) {
+        SetWindowTextW(form->inputs[field], wide);
     }
 }
 
@@ -207,34 +230,53 @@ void focusCampusField(CampusForm *form, int field) {
 
 void showCampusField(CampusForm *form, int field, bool visible) {
     if (form && field >= 0 && field < CAMPUS_FORM_FIELDS && form->inputs[field]) {
-        ShowWindow(form->inputs[field], visible ? SW_SHOW : SW_HIDE);
+        if (visible) {
+            ShowWindow(form->inputs[field], SW_SHOW);
+        } else {
+            ShowWindow(form->inputs[field], SW_HIDE);
+        }
     }
 }
 
 void setCampusPasswordVisible(CampusForm *form, int field, bool visible) {
     if (form && field >= 0 && field < CAMPUS_FORM_FIELDS && form->inputs[field]) {
-        SendMessageW(form->inputs[field], EM_SETPASSWORDCHAR, visible ? 0 : L'●', 0);
+        int passwordCharacter = L'●';
+        if (visible) {
+            passwordCharacter = 0;
+        }
+        SendMessageW(form->inputs[field], EM_SETPASSWORDCHAR, passwordCharacter, 0);
         InvalidateRect(form->inputs[field], NULL, TRUE);
     }
 }
 
-void setCampusFieldHint(CampusForm *form, int field, const wchar_t *text) {
-    if (form && field >= 0 && field < CAMPUS_FORM_FIELDS && form->inputs[field]) {
-        SendMessageW(form->inputs[field], EM_SETCUEBANNER, TRUE, (LPARAM)text);
+void setCampusFieldHint(CampusForm *form, int field, const char *text) {
+    wchar_t wide[FORM_TEXT_CAPACITY];
+    if (form && field >= 0 && field < CAMPUS_FORM_FIELDS && form->inputs[field] &&
+        formText(text, wide)) {
+        SendMessageW(form->inputs[field], EM_SETCUEBANNER, TRUE, (LPARAM)wide);
     }
 }
 
+/* InterlockedExchange 同时取走并重置标记，供窗口线程和主循环安全交换通知。 */
 bool takeCampusFormChange(CampusForm *form) {
-    return form && InterlockedExchange(&form->changed, 0) != 0;
+    if (form == NULL) {
+        return false;
+    }
+    LONG changed = InterlockedExchange(&form->changed, 0);
+    return changed != 0;
 }
 
 int takeCampusFormSubmit(CampusForm *form) {
-    if (form == NULL) {
+    if (form == NULL || form->window == NULL) {
         return -1;
     }
-    return (int)InterlockedExchange(&form->submitted, 0) - 1;
+    return (int)InterlockedExchange(&form->submitted, -1);
 }
 
 bool takeCampusCloseRequest(CampusForm *form) {
-    return form && InterlockedExchange(&form->closeRequested, 0) != 0;
+    if (form == NULL) {
+        return false;
+    }
+    LONG closeRequested = InterlockedExchange(&form->closeRequested, 0);
+    return closeRequested != 0;
 }

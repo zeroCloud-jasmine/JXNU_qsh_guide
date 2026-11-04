@@ -1,4 +1,5 @@
 #include "campus_gui_internal.h"
+#include <stdio.h>
 
 /* 两点间的候选路线、交通方式和管理员连通检查。 */
 
@@ -57,26 +58,28 @@ void selectPoint(GuiState *state, int num) {
         }
         if (state->adminTab == ADMIN_LOCATIONS) {
             if (pendingAdminPoint(state)) {
-                adminMessage(state, L"请先保存当前地点，或点击“清空”重新选择。", true);
+                adminMessage(state, "请先保存当前地点，或点击“清空”重新选择。", true);
             } else {
                 loadAdminPoint(state, num);
             }
         } else {
-            if (state->adminRoadEnd == 0) {
-                setCampusField(&state->form, FIELD_ROAD_VIA, L"");
+            bool choosingStart = state->nextRoadField == FIELD_ROAD_START;
+            if (choosingStart) {
+                setCampusField(&state->form, FIELD_ROAD_VIA, "");
             }
-            setAdminNumber(state, state->adminRoadEnd, num);
-            if (state->adminRoadEnd == 0) {
+            setAdminNumber(state, state->nextRoadField, num);
+            if (choosingStart) {
                 state->adminRoadFirst = num;
+                state->nextRoadField = FIELD_ROAD_END;
             } else {
                 state->adminRoadSecond = num;
+                state->nextRoadField = FIELD_ROAD_START;
             }
-            state->adminRoadEnd = 1 - state->adminRoadEnd;
             updateAdminRoadPreview(state);
-            if (state->adminRoadEnd == 0) {
-                adminRoadAction(state, ADMIN_READ);
+            if (choosingStart) {
+                adminMessage(state, "起点已选择。", false);
             } else {
-                adminMessage(state, L"起点已选择。", false);
+                adminRoadAction(state, ADMIN_READ);
             }
         }
         return;
@@ -94,17 +97,23 @@ void selectPoint(GuiState *state, int num) {
 
 static int landmarkList(const GuiState *state, int nums[MAX_POINTS]) {
     const CampusMap *map = getCampusMap(state->service);
-    int i, j, count = 0;
-    for (i = 0; i < map->count; ++i) {
+    int count = 0;
+    /* 先收集地点编号，再从小到大排序。 */
+    for (int i = 0; i < map->count; i++) {
         int num = map->points[i].num;
-        if (getPointKind(state->service, num) != POINT_LANDMARK) {
-            continue;
+        if (getPointKind(state->service, num) == POINT_LANDMARK) {
+            nums[count] = num;
+            count++;
         }
-        for (j = count; j > 0 && nums[j - 1] > num; --j) {
-            nums[j] = nums[j - 1];
+    }
+    for (int i = 0; i < count - 1; i++) {
+        for (int j = i + 1; j < count; j++) {
+            if (nums[i] > nums[j]) {
+                int temp = nums[i];
+                nums[i] = nums[j];
+                nums[j] = temp;
+            }
         }
-        nums[j] = num;
-        ++count;
     }
     return count;
 }
@@ -113,11 +122,11 @@ static RECT fieldRect(const GuiState *state, int field) {
     return box(state->panelX + 20, 159 + field * 66, 284, 54);
 }
 
-RECT listRect(const GuiState *state) {
+static RECT listRect(const GuiState *state) {
     return box(state->panelX + 16, CHOOSER_TOP + 41, 292, state->height - CHOOSER_TOP - 103);
 }
 
-RECT routeChoiceRect(const GuiState *state, int index) {
+static RECT routeChoiceRect(const GuiState *state, int index) {
     return box(state->panelX + 20, 400 + index * 64, 284, 56);
 }
 
@@ -137,20 +146,31 @@ static int detailTop(const GuiState *state) {
 
 static void drawField(GuiState *state, int field) {
     RECT r = fieldRect(state, field);
-    const Point *point = pointByNum(state, field == 0 ? state->startNum : state->endNum);
-    wchar_t name[256];
+    int number = state->startNum;
+    const char *name = "起点";
+    COLORREF markerColor = START_COLOR;
+    if (field == 1) {
+        number = state->endNum;
+        name = "终点";
+        markerColor = ORANGE;
+    }
+    const Point *point = pointByNum(state, number);
+    COLORREF textColor = MUTED;
+    if (point != NULL) {
+        name = point->name;
+        textColor = INK;
+    }
+    COLORREF borderColor = EDGE;
+    if (state->activeField == field) {
+        borderColor = PRIMARY;
+    }
     card(r, PAPER, 4);
-    setlinecolor(state->activeField == field ? PRIMARY : EDGE);
+    setlinecolor(borderColor);
     setlinestyle(PS_SOLID, 1);
     roundrect(r.left, r.top, r.right, r.bottom, 4, 4);
-    setfillcolor(field == 0 ? START_COLOR : ORANGE);
+    setfillcolor(markerColor);
     solidcircle(r.left + 16, r.top + 27, 4);
-    if (point) {
-        utf8Text(point->name, name);
-    } else {
-        wcscpy_s(name, 256, field == 0 ? L"起点" : L"终点");
-    }
-    textIn(box(r.left + 40, r.top, 210, 54), name, 17, point ? INK : MUTED,
+    textIn(box(r.left + 40, r.top, 210, 54), name, 17, textColor,
         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, point != NULL);
     setlinecolor(MUTED);
     setlinestyle(PS_SOLID, 1);
@@ -162,19 +182,26 @@ static void drawChooser(GuiState *state) {
     RECT list = listRect(state);
     int nums[MAX_POINTS], count = landmarkList(state, nums);
     int rows = visibleRows(list, 38), i;
-    wchar_t value[256], name[256];
-    state->listScroll = clampInt(state->listScroll, 0, count > rows ? count - rows : 0);
+    char value[256];
+    int maxScroll = 0;
+    if (count > rows) {
+        maxScroll = count - rows;
+    }
+    state->listScroll = clampInt(state->listScroll, 0, maxScroll);
     card(box(state->panelX, CHOOSER_TOP, 324, state->height - CHOOSER_TOP - 24), WHITE, 14);
-    label(state->panelX + 20, CHOOSER_TOP + 12, state->activeField == 0 ? L"选择起点" : L"选择终点",
-        16, PRIMARY, true);
+    const char *title = "选择起点";
+    if (state->activeField == 1) {
+        title = "选择终点";
+    }
+    label(state->panelX + 20, CHOOSER_TOP + 12, title, 16, PRIMARY, true);
     for (i = 0; i < rows && i + state->listScroll < count; ++i) {
         int num = nums[i + state->listScroll];
         RECT row = box(list.left, list.top + i * 38, 288, 36);
         if (inside(row, state->mouseX, state->mouseY)) {
             card(row, LIGHT_BLUE, 6);
         }
-        utf8Text(pointByNum(state, num)->name, name);
-        swprintf_s(value, 256, L"%02d   %ls", num, name);
+        const Point *point = pointByNum(state, num);
+        snprintf(value, sizeof(value), "%02d   %s", num, point->name);
         textIn(box(row.left + 10, row.top, 268, 36), value, 15, INK,
             DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS, false);
     }
@@ -184,17 +211,18 @@ static void drawChooser(GuiState *state) {
 static void drawDetails(GuiState *state) {
     int top = detailTop(state);
     const Point *selected = pointByNum(state, state->selectedNum);
-    wchar_t value[256], name[256];
     if (!selected || getPointKind(state->service, selected->num) != POINT_LANDMARK) {
         return;
     }
     card(box(state->panelX, top, 324, state->height - top - 24), WHITE, 14);
-    utf8Text(selected->name, name);
-    textIn(box(state->panelX + 20, top + 14, 284, 30), name, 17, INK,
+    textIn(box(state->panelX + 20, top + 14, 284, 30), selected->name, 17, INK,
         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, true);
-    utf8Text(selected->intro, value);
-    textIn(box(state->panelX + 20, top + 52, 284, state->height - top - 92),
-        value[0] ? value : L"该地点暂无介绍。", 14, MUTED, DT_WORDBREAK, false);
+    const char *intro = selected->intro;
+    if (intro[0] == '\0') {
+        intro = "该地点暂无介绍。";
+    }
+    textIn(box(state->panelX + 20, top + 52, 284, state->height - top - 92), intro, 14, MUTED,
+        DT_WORDBREAK, false);
 }
 
 static void drawRouteChoices(GuiState *state) {
@@ -209,14 +237,20 @@ static void drawRouteChoices(GuiState *state) {
         }
         card(row, background, 4);
         setlinestyle(PS_SOLID, 1);
-        setlinecolor(selected ? PRIMARY : EDGE);
+        COLORREF borderColor = EDGE;
+        COLORREF titleColor = INK;
+        if (selected) {
+            borderColor = PRIMARY;
+            titleColor = PRIMARY;
+        }
+        setlinecolor(borderColor);
         roundrect(row.left, row.top, row.right, row.bottom, 4, 4);
-        wchar_t title[32], value[256];
-        swprintf_s(title, 32, L"路线 %d", i + 1);
-        textIn(box(row.left + 12, row.top + 5, 86, 24), title, 15, selected ? PRIMARY : INK,
+        char title[32], value[256];
+        snprintf(title, 32, "路线 %d", i + 1);
+        textIn(box(row.left + 12, row.top + 5, 86, 24), title, 15, titleColor,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE, selected);
         if (i == 0) {
-            label(row.left + 94, row.top + 9, L"最短", 12, MUTED, false);
+            label(row.left + 94, row.top + 9, "最短", 12, MUTED, false);
         }
         if (selected) {
             setfillcolor(PRIMARY);
@@ -224,7 +258,7 @@ static void drawRouteChoices(GuiState *state) {
         }
         const RouteResult *route = &state->routeOptions.routes[i];
         double seconds = estimateTravelTime(route->totalMeters, state->travelMode);
-        swprintf_s(value, 256, L"%lld 米  ·  预计 %.1f 分钟", route->totalMeters, seconds / 60);
+        snprintf(value, 256, "%lld 米  ·  预计 %.1f 分钟", route->totalMeters, seconds / 60);
         textIn(box(row.left + 12, row.top + 29, 260, 22), value, 14, MUTED,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, false);
     }
@@ -233,19 +267,19 @@ static void drawRouteChoices(GuiState *state) {
 void drawRoutePanel(GuiState *state) {
     int x = state->panelX;
     card(box(x, 80, 324, detailTop(state) - 98), WHITE, 4);
-    label(x + 20, 121, L"路线规划", 20, INK, true);
-    button(state, box(x + 254, 118, 50, 28), L"交换", false);
+    label(x + 20, 121, "路线规划", 20, INK, true);
+    button(state, box(x + 254, 118, 50, 28), "交换", false);
     drawField(state, 0);
     drawField(state, 1);
-    button(state, box(x + 20, 335, 88, 38), L"步行", state->travelMode == TRAVEL_WALKING);
-    button(state, box(x + 118, 335, 88, 38), L"自行车", state->travelMode == TRAVEL_BICYCLE);
-    button(state, box(x + 216, 335, 88, 38), L"电动车", state->travelMode == TRAVEL_ELECTRIC_BIKE);
+    button(state, box(x + 20, 335, 88, 38), "步行", state->travelMode == TRAVEL_WALKING);
+    button(state, box(x + 118, 335, 88, 38), "自行车", state->travelMode == TRAVEL_BICYCLE);
+    button(state, box(x + 216, 335, 88, 38), "电动车", state->travelMode == TRAVEL_ELECTRIC_BIKE);
     if (state->routeOptions.status == NAV_OK) {
         drawRouteChoices(state);
     } else if (state->routeOptions.status == NAV_UNREACHABLE) {
-        label(x + 20, 407, L"两点不可达", 20, ORANGE, true);
+        label(x + 20, 407, "两点不可达", 20, ORANGE, true);
     } else if (state->startNum && state->endNum) {
-        label(x + 20, 410, L"路线计算失败", 20, ORANGE, true);
+        label(x + 20, 410, "路线计算失败", 20, ORANGE, true);
     }
     drawDetails(state);
     if (state->chooserOpen) {
