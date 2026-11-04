@@ -93,7 +93,7 @@ void configureAdminForm(GuiState *state) {
         count = CAMPUS_FORM_FIELDS;
         fields[FIELD_NUMBER] = inputField(x, 225, 84, 34, false, false);
         fields[FIELD_NAME] = inputField(x, 294, 284, 34, false, false);
-        fields[FIELD_INTRO] = inputField(x, 363, 284, 46, false, true);
+        fields[FIELD_INTRO] = inputField(x, 363, 284, 120, false, true);
     } else {
         count = CAMPUS_FORM_FIELDS;
         fields[FIELD_ROAD_START] = inputField(x, 225, 284, 34, false, false);
@@ -119,6 +119,9 @@ void configureAdminForm(GuiState *state) {
     } else {
         if (state->adminTab == ADMIN_LOCATIONS) {
             state->pointFormVisible = true;
+            /* 先保留超限文字，保存时再检查字数，避免输入被静默截断。 */
+            SendMessageW(
+                state->form.inputs[FIELD_INTRO], EM_SETLIMITTEXT, MAX_INTRO_CHARS * 2 + 2, 0);
             showAdminPoint(state);
         } else {
             SendMessageW(state->form.inputs[FIELD_ROAD_VIA], EM_SETLIMITTEXT, 1023, 0);
@@ -196,9 +199,9 @@ static bool adminNumber(GuiState *state, int field, int *number) {
     return getCampusField(&state->form, field, value, 100) && integerText(value, number);
 }
 
-/* 草稿可以暂存较长输入，提交到 Point 前按文件的字节上限检查。 */
-static bool copyPointText(const char *text, char value[100]) {
-    if (strlen(text) >= 100) {
+/* 同时检查字数和目标数组容量，不截断文字。 */
+static bool copyPointText(const char *text, char *value, int capacity, int maxCharacters) {
+    if (strlen(text) >= (size_t)capacity || countTextCharacters(text) > maxCharacters) {
         return false;
     }
     strcpy(value, text);
@@ -229,7 +232,7 @@ void loadAdminPoint(GuiState *state, int num) {
     state->selectedNum = num;
     state->pointDraft.editingNum = num;
     state->pointDraft.kind = getPointKind(state->service, num);
-    adminMessage(state, "已读取地点信息。", false);
+    adminMessage(state, "", false);
 }
 
 static void refreshAfterEdit(GuiState *state) {
@@ -263,7 +266,7 @@ static bool adminPointAction(GuiState *state, int action) {
         return !state->adminError;
     }
     if (action == ADMIN_UPDATE && state->pointDraft.editingNum != point.num) {
-        adminMessage(state, "请先在地图上选择地点，或读取该编号，再修改地点信息。", true);
+        adminMessage(state, "请先在地图上选择地点，或输入编号后按回车，再保存修改。", true);
         return false;
     }
     if (action == ADMIN_DELETE) {
@@ -279,7 +282,7 @@ static bool adminPointAction(GuiState *state, int action) {
         status = removeServiceLocation(state->service, point.num);
     } else {
         if (action == ADMIN_ADD && pointByNum(state, point.num)) {
-            adminMessage(state, "编号已存在，请使用其他编号；修改已有地点请先读取。", true);
+            adminMessage(state, "编号已存在，请使用其他编号；编辑已有地点可在地图上选择。", true);
             return false;
         }
         point.x = state->pointDraft.x;
@@ -289,10 +292,11 @@ static bool adminPointAction(GuiState *state, int action) {
             adminMessage(state, "请先在地图上选择位置。", true);
             return false;
         }
-        if (!copyPointText(state->pointDraft.name, point.name) ||
-            !copyPointText(state->pointDraft.intro, point.intro)) {
-            adminMessage(
-                state, "名称、介绍各最多 99 个 UTF-8 字节（通常为 33 个汉字），请缩短文字。", true);
+        if (!copyPointText(
+                state->pointDraft.name, point.name, sizeof(point.name), MAX_NAME_CHARS) ||
+            !copyPointText(
+                state->pointDraft.intro, point.intro, sizeof(point.intro), MAX_INTRO_CHARS)) {
+            adminMessage(state, "字数超限", true);
             return false;
         }
         if (!validatePoint(&point)) {
@@ -492,7 +496,7 @@ static void submitAdminLogin(GuiState *state) {
     setCampusField(&state->form, FIELD_LOGIN_PASSWORD, "");
     if (success) {
         configureAdminForm(state);
-        adminMessage(state, "登录成功。", false);
+        adminMessage(state, "", false);
     } else {
         state->passwordVisible = false;
         setCampusPasswordVisible(&state->form, FIELD_LOGIN_PASSWORD, false);
@@ -540,8 +544,8 @@ void drawAdminPanel(GuiState *state) {
         label(x + 20, 270, "名称", 14, INK, false);
         label(x + 20, 339, "介绍", 14, INK, false);
         button(
-            state, box(x + 20, 418, 138, 28), "校园地点", state->pointDraft.kind == POINT_LANDMARK);
-        button(state, box(x + 166, 418, 138, 28), "道路辅助点",
+            state, box(x + 20, 496, 138, 28), "校园地点", state->pointDraft.kind == POINT_LANDMARK);
+        button(state, box(x + 166, 496, 138, 28), "道路辅助点",
             state->pointDraft.kind == POINT_JUNCTION);
     } else {
         label(x + 20, 204, "起点编号", 14, INK, false);
@@ -555,22 +559,23 @@ void drawAdminPanel(GuiState *state) {
         }
         label(x + 20, 418, distance, 17, INK, false);
     }
-    const char locationActions[ADMIN_ACTION_COUNT][32] = {
-        "新增地点", "修改地点", "读取地点", "删除地点"};
-    const char roadActions[ADMIN_ACTION_COUNT][32] = {
-        "新增道路", "重算距离", "查询道路", "删除道路"};
-    /* 四个按钮按两行两列排列，顺序与点击处理保持一致。 */
-    for (int action = 0; action < ADMIN_ACTION_COUNT; action++) {
-        const char *title = locationActions[action];
-        if (state->adminTab == ADMIN_ROADS) {
-            title = roadActions[action];
+    int messageY = 590;
+    if (state->adminTab == ADMIN_LOCATIONS) {
+        button(state, box(x + 20, 540, 138, 34), "新增地点", false);
+        button(state, box(x + 166, 540, 138, 34), "删除地点", false);
+    } else {
+        const char roadActions[ADMIN_ACTION_COUNT][32] = {
+            "新增道路", "重算距离", "查询道路", "删除道路"};
+        for (int action = 0; action < ADMIN_ACTION_COUNT; action++) {
+            int column = action % 2;
+            int row = action / 2;
+            button(state, box(x + 20 + column * 146, 462 + row * 46, 138, 34), roadActions[action],
+                false);
         }
-        int column = action % 2;
-        int row = action / 2;
-        button(state, box(x + 20 + column * 146, 462 + row * 46, 138, 34), title, false);
+        messageY = 560;
     }
-    textIn(box(x + 20, 560, 284, state->height - 680), state->adminMessage, 14, messageColor,
-        DT_WORDBREAK, false);
+    textIn(box(x + 20, messageY, 284, state->height - messageY - 120), state->adminMessage, 14,
+        messageColor, DT_WORDBREAK, false);
     const char *saveStatus = "已保存";
     COLORREF saveColor = PRIMARY;
     if (hasCampusChanges(state->service) || pendingAdminPoint(state)) {
@@ -629,19 +634,25 @@ void handleAdminPanelClick(GuiState *state, int x, int y) {
     }
     if (state->adminTab == ADMIN_LOCATIONS) {
         for (int i = 0; i < 2; ++i) {
-            if (inside(box(panelX + 20 + i * 146, 418, 138, 28), x, y)) {
+            if (inside(box(panelX + 20 + i * 146, 496, 138, 28), x, y)) {
                 state->pointDraft.kind = i;
             }
         }
-    }
-    for (int action = ADMIN_ADD; action < ADMIN_ACTION_COUNT; ++action) {
-        if (inside(box(panelX + 20 + (action % 2) * 146, 462 + (action / 2) * 46, 138, 34), x, y)) {
-            if (state->adminTab == ADMIN_LOCATIONS) {
-                adminPointAction(state, action);
-            } else {
-                adminRoadAction(state, action);
-            }
+        if (inside(box(panelX + 20, 540, 138, 34), x, y)) {
+            adminPointAction(state, ADMIN_ADD);
             return;
+        }
+        if (inside(box(panelX + 166, 540, 138, 34), x, y)) {
+            adminPointAction(state, ADMIN_DELETE);
+            return;
+        }
+    } else {
+        for (int action = ADMIN_ADD; action < ADMIN_ACTION_COUNT; ++action) {
+            if (inside(box(panelX + 20 + (action % 2) * 146, 462 + (action / 2) * 46, 138, 34), x,
+                    y)) {
+                adminRoadAction(state, action);
+                return;
+            }
         }
     }
     if (inside(box(panelX + 20, state->height - 78, 284, 38), x, y)) {

@@ -12,12 +12,26 @@
 #include <windows.h> /* 获取程序目录、处理中文路径及替换文件。 */
 #include <wchar.h>   /* wcsrchr 等宽字符串函数。 */
 
-
 static bool validCount(const CampusMap *map) {
     return map != NULL && map->count >= 0 && map->count <= MAX_POINTS;
 }
 
-static bool validText(const char *text, int capacity, bool requireName) {
+int countTextCharacters(const char *text) {
+    if (text == NULL) {
+        return -1;
+    }
+    int count = 0;
+    for (int i = 0; text[i] != '\0'; i++) {
+        unsigned char ch = (unsigned char)text[i];
+        /* UTF-8 的 128～191 是同一个字的后续字节，不重复计数。 */
+        if (ch < 128 || ch >= 192) {
+            count++;
+        }
+    }
+    return count;
+}
+
+static bool validText(const char *text, int capacity, bool requireName, int maxCharacters) {
     if (text == NULL) {
         return false;
     }
@@ -42,15 +56,18 @@ static bool validText(const char *text, int capacity, bool requireName) {
     if (requireName && !hasContent) {
         return false;
     }
-    return length == 0 ||
-           MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, length, NULL, 0) > 0;
+    if (length > 0 &&
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, length, NULL, 0) == 0) {
+        return false;
+    }
+    return countTextCharacters(text) <= maxCharacters;
 }
 
 bool validatePoint(const Point *point) {
     return point != NULL && point->num > 0 && point->x >= 0 && point->x < CAMPUS_IMAGE_WIDTH &&
            point->y >= 0 && point->y < CAMPUS_IMAGE_HEIGHT &&
-           validText(point->name, sizeof(point->name), true) &&
-           validText(point->intro, sizeof(point->intro), false);
+           validText(point->name, sizeof(point->name), true, MAX_NAME_CHARS) &&
+           validText(point->intro, sizeof(point->intro), false, MAX_INTRO_CHARS);
 }
 
 bool validateMap(const CampusMap *map) {
@@ -313,7 +330,7 @@ static bool writeMapFile(FILE *fp, void *context) {
     return ferror(fp) == 0;
 }
 
-// 不截断行；名称恰好 99 字节、CRLF 和最后一行无换行均可正确读取。
+// 不截断行；兼容 CRLF 和最后一行无换行。
 static bool readLine(FILE *fp, char *line, int capacity) {
     int length = 0;
     int ch = EOF;

@@ -209,9 +209,16 @@ static void editPoint(CampusService *service, bool creating) {
         printf("地点不存在。\n");
         return;
     }
-    if (!readText("名称（最多99个UTF-8字节）：", point.name, sizeof(point.name)) ||
-        !readText("介绍（最多99个UTF-8字节）：", point.intro, sizeof(point.intro)) ||
-        !readNumber("原图 x：", &point.x) || !readNumber("原图 y：", &point.y) ||
+    if (!readText("名称（最多10字）：", point.name, sizeof(point.name)) ||
+        !readText("介绍（最多100字）：", point.intro, sizeof(point.intro))) {
+        return;
+    }
+    if (countTextCharacters(point.name) > MAX_NAME_CHARS ||
+        countTextCharacters(point.intro) > MAX_INTRO_CHARS) {
+        printf("字数超限\n");
+        return;
+    }
+    if (!readNumber("原图 x：", &point.x) || !readNumber("原图 y：", &point.y) ||
         !readNumber("类型（1地点 2道路辅助点）：", &kind)) {
         return;
     }

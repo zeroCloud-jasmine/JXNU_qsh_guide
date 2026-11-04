@@ -3,7 +3,7 @@
 #include <windows.h> /* Windows 窗口、输入框和消息接口。 */
 
 #define CAMPUS_FORM_FIELDS 3
-#define CAMPUS_INPUT_BYTES 400 /* 暂存完整输入；地点提交时仍限制为 99 个 UTF-8 字节。 */
+#define CAMPUS_INPUT_BYTES 1024 /* 保留超限草稿，提交地点时再按字数校验。 */
 
 typedef struct {
     int x, y, width, height;
