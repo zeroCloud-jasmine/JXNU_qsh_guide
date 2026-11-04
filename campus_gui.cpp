@@ -475,13 +475,9 @@ static void render(GuiState *state) {
     headerButton(state, moduleRect(state, PAGE_ROUTE), "路线", state->page == PAGE_ROUTE);
     headerButton(state, moduleRect(state, PAGE_ADMIN), "管理", state->page == PAGE_ADMIN);
     headerButton(state, resetRect(state), "清空", false);
-    if (state->page == PAGE_ADMIN && isCampusAdmin(state->service) && state->showAdminList) {
-        drawAdminList(state);
-    } else {
-        drawMap(state);
-        if (state->page == PAGE_ADMIN && isCampusAdmin(state->service)) {
-            drawAdminViewButtons(state);
-        }
+    drawMap(state);
+    if (state->page == PAGE_ADMIN && isCampusAdmin(state->service)) {
+        drawAdminMapControls(state);
     }
     if (state->page == PAGE_ROUTE) {
         drawRoutePanel(state);
@@ -494,10 +490,7 @@ static void render(GuiState *state) {
 
 static bool isMapControl(const GuiState *state, int x, int y) {
     if (state->page == PAGE_ADMIN && isCampusAdmin(state->service)) {
-        if (state->showAdminList) {
-            return true;
-        }
-        RECT adminButtons = box(state->mapRect.left + 16, state->mapRect.top + 12, 316, 30);
+        RECT adminButtons = box(state->mapRect.left + 16, state->mapRect.top + 12, 100, 30);
         if (inside(adminButtons, x, y)) {
             return true;
         }
@@ -580,7 +573,7 @@ static void handleMapClick(GuiState *state, int x, int y) {
     }
 }
 
-/* 控件先消费点击，最后才处理底图，避免一次点击同时选中记录和地图位置。 */
+/* 控件先处理点击，最后才处理底图，避免点击按钮时同时选中地图上的地点。 */
 static void handleClick(GuiState *state, int x, int y) {
     if (handleHeaderClick(state, x, y)) {
         return;
@@ -635,10 +628,7 @@ static void handleWindowMessage(GuiState *state, const ExMessage *m) {
             }
             state->lastX = m->x;
             state->lastY = m->y;
-            state->hoverNum = 0;
-            if (state->page != PAGE_ADMIN || !state->showAdminList) {
-                state->hoverNum = hitPoint(state, m->x, m->y);
-            }
+            state->hoverNum = hitPoint(state, m->x, m->y);
             break;
         case WM_LBUTTONUP:
             if (state->mouseDown) {
@@ -648,20 +638,14 @@ static void handleWindowMessage(GuiState *state, const ExMessage *m) {
                 handleClick(state, m->x, m->y);
             }
             state->mouseDown = state->dragged = false;
-            state->hoverNum = 0;
-            if (state->page != PAGE_ADMIN || !state->showAdminList) {
-                state->hoverNum = hitPoint(state, m->x, m->y);
-            }
+            state->hoverNum = hitPoint(state, m->x, m->y);
             break;
         case WM_MOUSEWHEEL: {
             int scrollStep = 2;
             if (m->wheel > 0) {
                 scrollStep = -2;
             }
-            if (state->page == PAGE_ADMIN && isCampusAdmin(state->service) &&
-                state->showAdminList && inside(state->mapRect, m->x, m->y)) {
-                state->adminScroll += scrollStep;
-            } else if (inside(state->mapRect, m->x, m->y)) {
+            if (inside(state->mapRect, m->x, m->y)) {
                 zoomMap(state, pow(1.2, (double)m->wheel / WHEEL_DELTA), m->x, m->y);
                 state->hoverNum = hitPoint(state, m->x, m->y);
             } else if (state->chooserOpen) {

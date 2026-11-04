@@ -29,7 +29,7 @@ static int nextAdminNum(const GuiState *state) {
 }
 
 static void rememberAdminPoint(GuiState *state) {
-    if (!state->form.inputs[FIELD_NAME]) {
+    if (!state->pointFormVisible || !state->form.inputs[FIELD_NAME]) {
         return;
     }
     getCampusField(&state->form, FIELD_NUMBER, state->pointDraft.number, 100);
@@ -79,6 +79,7 @@ void configureAdminForm(GuiState *state) {
     int count, x = state->panelX + 20;
     rememberAdminPoint(state);
     hideCampusForm(&state->form);
+    state->pointFormVisible = false;
     state->pickingPosition = false;
     if (state->page != PAGE_ADMIN) {
         return;
@@ -100,8 +101,6 @@ void configureAdminForm(GuiState *state) {
         fields[FIELD_ROAD_VIA] = inputField(x, 363, 284, 34, false, false);
     }
     if (isCampusAdmin(state->service)) {
-        fields[FIELD_SEARCH] = inputField(state->mapRect.left + 16, state->mapRect.top + 54,
-            state->mapRect.right - state->mapRect.left - 32, 34, false, false);
         state->adminRoadFirst = 0;
         state->adminRoadSecond = 0;
         state->nextRoadField = FIELD_ROAD_START;
@@ -118,10 +117,8 @@ void configureAdminForm(GuiState *state) {
         setCampusFieldHint(&state->form, FIELD_LOGIN_PASSWORD, "密码");
         focusCampusField(&state->form, FIELD_LOGIN_PASSWORD);
     } else {
-        setCampusField(&state->form, FIELD_SEARCH, state->adminSearch);
-        setCampusFieldHint(&state->form, FIELD_SEARCH, "编号 / 名称");
-        showCampusField(&state->form, FIELD_SEARCH, state->showAdminList);
         if (state->adminTab == ADMIN_LOCATIONS) {
+            state->pointFormVisible = true;
             showAdminPoint(state);
         } else {
             SendMessageW(state->form.inputs[FIELD_ROAD_VIA], EM_SETLIMITTEXT, 1023, 0);
@@ -131,71 +128,12 @@ void configureAdminForm(GuiState *state) {
     }
 }
 
-static bool adminMatches(const Point *point, const char *query) {
-    char number[32];
-    snprintf(number, 32, "%d", point->num);
-    return query[0] == '\0' || strstr(point->name, query) != NULL || strstr(number, query) != NULL;
-}
-
-static int adminRows(const GuiState *state, AdminRow rows[ADMIN_MAX_ROWS]) {
-    const CampusMap *map = getCampusMap(state->service);
-    int indices[MAX_POINTS], count = 0;
-    /* 排序下标而不搬动地点，避免破坏邻接矩阵和地点的对应关系。 */
-    for (int i = 0; i < map->count; i++) {
-        indices[i] = i;
-    }
-    for (int i = 0; i < map->count - 1; i++) {
-        for (int j = i + 1; j < map->count; j++) {
-            if (map->points[indices[i]].num > map->points[indices[j]].num) {
-                int temp = indices[i];
-                indices[i] = indices[j];
-                indices[j] = temp;
-            }
-        }
-    }
-    for (int i = 0; i < map->count; ++i) {
-        const Point *a = &map->points[indices[i]];
-        if (state->adminTab == ADMIN_LOCATIONS) {
-            if (adminMatches(a, state->adminSearch)) {
-                rows[count].first = a->num;
-                rows[count].second = 0;
-                rows[count].meters = 0;
-                ++count;
-            }
-        } else {
-            for (int j = i + 1; j < map->count; ++j) {
-                const Point *b = &map->points[indices[j]];
-                int meters = map->road[indices[i]][indices[j]];
-                if (meters > 0 &&
-                    (adminMatches(a, state->adminSearch) || adminMatches(b, state->adminSearch))) {
-                    rows[count].first = a->num;
-                    rows[count].second = b->num;
-                    rows[count].meters = meters;
-                    ++count;
-                }
-            }
-        }
-    }
-    return count;
-}
-
-static RECT adminListRect(const GuiState *state) {
-    RECT r = state->mapRect;
-    return box(r.left + 16, r.top + 122, r.right - r.left - 32, r.bottom - r.top - 164);
-}
-
 static RECT adminCheckRect(const GuiState *state) {
-    return box(state->mapRect.left + 232, state->mapRect.top + 12, 100, 30);
+    return box(state->mapRect.left + 16, state->mapRect.top + 12, 100, 30);
 }
 
-void drawAdminViewButtons(GuiState *state) {
+void drawAdminMapControls(GuiState *state) {
     RECT r = state->mapRect;
-    const char *listTitle = "已有地点";
-    if (state->adminTab == ADMIN_ROADS) {
-        listTitle = "已有道路";
-    }
-    button(state, box(r.left + 16, r.top + 12, 100, 30), listTitle, state->showAdminList);
-    button(state, box(r.left + 124, r.top + 12, 100, 30), "地图选点", !state->showAdminList);
     const char *checkTitle = "连通检查";
     if (state->checkingConnectivity) {
         checkTitle = "结束检查";
@@ -230,99 +168,8 @@ void drawAdminViewButtons(GuiState *state) {
     if (disconnected) {
         statusColor = ORANGE;
     }
-    textIn(box(r.left + 348, r.top + 12, r.right - r.left - 364, 30), status, 13, statusColor,
+    textIn(box(r.left + 132, r.top + 12, r.right - r.left - 148, 30), status, 13, statusColor,
         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, false);
-}
-
-void drawAdminList(GuiState *state) {
-    AdminRow rows[ADMIN_MAX_ROWS];
-    int count = adminRows(state, rows);
-    RECT r = state->mapRect, list = adminListRect(state);
-    int visible = visibleRows(list, 38), width = list.right - list.left;
-    char value[256];
-    int maxScroll = 0;
-    if (count > visible) {
-        maxScroll = count - visible;
-    }
-    state->adminScroll = clampInt(state->adminScroll, 0, maxScroll);
-    card(r, WHITE, 14);
-    drawAdminViewButtons(state);
-    card(box(list.left, r.top + 96, width, 26), LIGHT_BLUE, 6);
-    const char *firstColumn = "编号 / 名称";
-    const char *secondColumn = "类型 / 原图坐标";
-    if (state->adminTab == ADMIN_ROADS) {
-        firstColumn = "起点 → 终点";
-        secondColumn = "距离（米）";
-    }
-    label(list.left + 10, r.top + 98, firstColumn, 14, PRIMARY, true);
-    textIn(box(list.right - 180, r.top + 96, 168, 26), secondColumn, 14, PRIMARY,
-        DT_RIGHT | DT_VCENTER | DT_SINGLELINE, true);
-    for (int i = 0; i < visible && state->adminScroll + i < count; ++i) {
-        const AdminRow *row = &rows[state->adminScroll + i];
-        const Point *a = pointByNum(state, row->first);
-        bool disconnected =
-            adminNodeDisconnected(state, row->first) ||
-            (state->adminTab == ADMIN_ROADS && adminNodeDisconnected(state, row->second));
-        RECT item = box(list.left, list.top + i * 38, width, 36);
-        bool selected;
-        if (state->adminTab == ADMIN_LOCATIONS) {
-            selected = row->first == state->pointDraft.editingNum;
-        } else {
-            /* 道路是双向的，两端的顺序不同也表示同一条道路。 */
-            selected =
-                (row->first == state->adminRoadFirst && row->second == state->adminRoadSecond) ||
-                (row->second == state->adminRoadFirst && row->first == state->adminRoadSecond);
-        }
-        COLORREF background = WHITE;
-        if (selected) {
-            background = LIGHT_BLUE;
-        } else if (inside(item, state->mouseX, state->mouseY)) {
-            background = PAPER;
-        }
-        card(item, background, 6);
-        COLORREF textColor = INK;
-        COLORREF detailColor = MUTED;
-        if (disconnected) {
-            textColor = ORANGE;
-            detailColor = ORANGE;
-        }
-        if (state->adminTab == ADMIN_LOCATIONS) {
-            snprintf(value, sizeof(value), "%d · %s", a->num, a->name);
-            textIn(box(item.left + 10, item.top, width - 200, 36), value, 15, textColor,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, selected);
-            const char *kindName = "地点";
-            if (getPointKind(state->service, a->num) == POINT_JUNCTION) {
-                kindName = "辅助点";
-            }
-            snprintf(value, sizeof(value), "%s  (%d, %d)", kindName, a->x, a->y);
-        } else {
-            const Point *b = pointByNum(state, row->second);
-            snprintf(value, sizeof(value), "%d %s → %d %s", a->num, a->name, b->num, b->name);
-            textIn(box(item.left + 10, item.top, width - 100, 36), value, 14, textColor,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, selected);
-            snprintf(value, 256, "%d 米", row->meters);
-        }
-        int metaWidth = 178;
-        if (state->adminTab == ADMIN_ROADS) {
-            metaWidth = 80;
-        }
-        textIn(box(item.right - metaWidth - 10, item.top, metaWidth, 36), value, 13, detailColor,
-            DT_RIGHT | DT_VCENTER | DT_SINGLELINE, false);
-    }
-    if (!count) {
-        textIn(list, "无匹配记录", 16, MUTED, DT_CENTER | DT_VCENTER | DT_SINGLELINE, false);
-    }
-    scrollBar(list, count, visible, state->adminScroll);
-    int firstRow = 0;
-    int lastRow = state->adminScroll + visible;
-    if (count > 0) {
-        firstRow = state->adminScroll + 1;
-    }
-    if (lastRow > count) {
-        lastRow = count;
-    }
-    snprintf(value, sizeof(value), "共 %d 条记录 · %d–%d", count, firstRow, lastRow);
-    label(list.left + 6, r.bottom - 31, value, 13, MUTED, false);
 }
 
 static bool integerText(const char *value, int *number) {
@@ -416,7 +263,7 @@ static bool adminPointAction(GuiState *state, int action) {
         return !state->adminError;
     }
     if (action == ADMIN_UPDATE && state->pointDraft.editingNum != point.num) {
-        adminMessage(state, "请先从列表选择或读取该编号，再修改地点信息。", true);
+        adminMessage(state, "请先在地图上选择地点，或读取该编号，再修改地点信息。", true);
         return false;
     }
     if (action == ADMIN_DELETE) {
@@ -610,7 +457,7 @@ void adminRoadAction(GuiState *state, int action) {
     if (action == ADMIN_DELETE) {
         char message[512];
         if (!exists) {
-            adminMessage(state, "部分路段不存在，请检查途经节点或从列表选择一个路段。", true);
+            adminMessage(state, "部分路段不存在，请检查起终点及途经节点编号。", true);
             return;
         }
         snprintf(message, sizeof(message),
@@ -644,8 +491,6 @@ static void submitAdminLogin(GuiState *state) {
     SecureZeroMemory(password, sizeof(password));
     setCampusField(&state->form, FIELD_LOGIN_PASSWORD, "");
     if (success) {
-        state->showAdminList = true;
-        state->adminScroll = 0;
         configureAdminForm(state);
         adminMessage(state, "登录成功。", false);
     } else {
@@ -766,7 +611,6 @@ void handleAdminPanelClick(GuiState *state, int x, int y) {
             if (state->adminTab == i) {
                 return;
             }
-            state->adminScroll = 0;
             state->selectedNum = 0;
             state->adminTab = i;
             adminMessage(state, "", false);
@@ -777,10 +621,8 @@ void handleAdminPanelClick(GuiState *state, int x, int y) {
     if (state->adminTab == ADMIN_LOCATIONS && inside(box(panelX + 114, 225, 190, 34), x, y)) {
         state->pickingPosition = !state->pickingPosition;
         if (state->pickingPosition) {
-            state->showAdminList = false;
             state->chooserOpen = 0;
             state->hoverNum = 0;
-            showCampusField(&state->form, FIELD_SEARCH, false);
         }
         adminMessage(state, "", false);
         return;
@@ -829,54 +671,16 @@ bool confirmClose(GuiState *state) {
 }
 
 bool handleAdminMapClick(GuiState *state, int x, int y) {
-    RECT map = state->mapRect;
-    if (inside(adminCheckRect(state), x, y)) {
-        state->checkingConnectivity = !state->checkingConnectivity;
-        checkAdminConnectivity(state);
-        return true;
-    }
-    for (int view = 0; view < 2; ++view) {
-        if (!inside(box(map.left + 16 + view * 108, map.top + 12, 100, 30), x, y)) {
-            continue;
-        }
-        state->showAdminList = view == 0;
-        state->pickingPosition = false;
-        showCampusField(&state->form, FIELD_SEARCH, state->showAdminList);
-        return true;
-    }
-    if (!state->showAdminList || !inside(map, x, y)) {
+    if (!inside(adminCheckRect(state), x, y)) {
         return false;
     }
-
-    RECT list = adminListRect(state);
-    AdminRow rows[ADMIN_MAX_ROWS];
-    int count = adminRows(state, rows);
-    int row = (y - list.top) / 38;
-    int index = row + state->adminScroll;
-    if (!inside(list, x, y) || row >= visibleRows(list, 38) || index < 0 || index >= count) {
-        return true;
-    }
-
-    if (state->adminTab == ADMIN_LOCATIONS) {
-        selectPoint(state, rows[index].first);
-    } else {
-        setAdminNumber(state, FIELD_ROAD_START, rows[index].first);
-        setAdminNumber(state, FIELD_ROAD_END, rows[index].second);
-        setCampusField(&state->form, FIELD_ROAD_VIA, "");
-        adminRoadAction(state, ADMIN_READ);
-    }
+    state->checkingConnectivity = !state->checkingConnectivity;
+    checkAdminConnectivity(state);
     return true;
 }
 
 void processFormEvents(GuiState *state) {
     if (takeCampusFormChange(&state->form)) {
-        char query[CAMPUS_INPUT_BYTES];
-        if (state->page == PAGE_ADMIN && isCampusAdmin(state->service) &&
-            getCampusField(&state->form, FIELD_SEARCH, query, sizeof(query)) &&
-            strcmp(query, state->adminSearch) != 0) {
-            strcpy(state->adminSearch, query);
-            state->adminScroll = 0;
-        }
         state->needsRedraw = true;
         updateAdminRoadPreview(state);
     }

@@ -2,7 +2,7 @@
 #include <stdbool.h>
 #include <windows.h> /* Windows 窗口、输入框和消息接口。 */
 
-#define CAMPUS_FORM_FIELDS 6
+#define CAMPUS_FORM_FIELDS 3
 #define CAMPUS_INPUT_BYTES 400 /* 暂存完整输入；地点提交时仍限制为 99 个 UTF-8 字节。 */
 
 typedef struct {
@@ -18,7 +18,7 @@ typedef struct {
     /* 窗口线程记录通知，主事件循环取走后再处理业务。 */
     volatile LONG closeRequested;
     volatile LONG changed;
-    volatile LONG submitted; /* -1 表示没有回车事件；0~5 是输入框下标。 */
+    volatile LONG submitted; /* -1 表示没有回车事件；0~2 是输入框下标。 */
 } CampusForm;
 
 #ifdef __cplusplus
@@ -33,7 +33,6 @@ void destroyCampusForm(CampusForm *form);
 bool getCampusField(CampusForm *form, int field, char *text, int capacity);
 void setCampusField(CampusForm *form, int field, const char *text);
 void focusCampusField(CampusForm *form, int field);
-void showCampusField(CampusForm *form, int field, bool visible);
 void setCampusPasswordVisible(CampusForm *form, int field, bool visible);
 void setCampusFieldHint(CampusForm *form, int field, const char *text);
 bool takeCampusFormChange(CampusForm *form);

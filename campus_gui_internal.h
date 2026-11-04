@@ -37,14 +37,13 @@ static const COLORREF HEADER = RGB(16, 47, 80);
 #define ADMIN_DELETE 3
 #define ADMIN_ACTION_COUNT 4
 
-/* 原生输入框的编号：地点和道路共用前三个槽位，搜索框固定为第六个。 */
+/* 各页面共用三个输入框，按当前页面解释每个输入框的用途。 */
 #define FIELD_NUMBER 0
 #define FIELD_ROAD_START 0
 #define FIELD_ROAD_END 1
 #define FIELD_ROAD_VIA 2
-#define FIELD_NAME 3
-#define FIELD_INTRO 4
-#define FIELD_SEARCH 5
+#define FIELD_NAME 1
+#define FIELD_INTRO 2
 #define FIELD_LOGIN_USER 0
 #define FIELD_LOGIN_PASSWORD 1
 
@@ -77,21 +76,15 @@ typedef struct {
     AllDistancesResult connectivity;
     CampusForm form;
     int adminTab;
+    bool pointFormVisible;      /* 当前输入框是否属于地点表单，用于切页前保存草稿。 */
     AdminPointDraft pointDraft; /* 页面切换时保留尚未提交的地点输入。 */
     char adminMessage[1024];
     bool adminError;
-    bool showAdminList, passwordVisible, pickingPosition, checkingConnectivity;
-    int adminScroll, adminRoadFirst, adminRoadSecond;
+    bool passwordVisible, pickingPosition, checkingConnectivity;
+    int adminRoadFirst, adminRoadSecond;
     int nextRoadField;       /* 下一次在地图上选择道路起点，还是道路终点。 */
     long long adminDistance; /* 整条道路链的总米数。 */
-    char adminSearch[CAMPUS_INPUT_BYTES];
 } GuiState;
-
-typedef struct {
-    int first, second, meters;
-} AdminRow;
-
-#define ADMIN_MAX_ROWS (MAX_POINTS * (MAX_POINTS - 1) / 2)
 
 /* 只声明跨文件调用的函数；文件内部的辅助函数使用 static。 */
 /* 通用绘制、坐标换算及窗口交互。 */
@@ -111,7 +104,6 @@ void computeRoute(GuiState *state);
 void checkAdminConnectivity(GuiState *state);
 bool adminNodeDisconnected(const GuiState *state, int num);
 void selectPoint(GuiState *state, int num);
-int visibleRows(RECT r, int rowHeight);
 void drawRoutePanel(GuiState *state);
 bool handleEndpointClick(GuiState *state, int x, int y);
 bool handleRouteOptionsClick(GuiState *state, int x, int y);
@@ -121,8 +113,7 @@ void adminMessage(GuiState *state, const char *message, bool error);
 void resetAdminPoint(GuiState *state);
 bool pendingAdminPoint(GuiState *state);
 void configureAdminForm(GuiState *state);
-void drawAdminViewButtons(GuiState *state);
-void drawAdminList(GuiState *state);
+void drawAdminMapControls(GuiState *state);
 void setAdminNumber(GuiState *state, int field, int number);
 void loadAdminPoint(GuiState *state, int num);
 void updateAdminRoadPreview(GuiState *state);

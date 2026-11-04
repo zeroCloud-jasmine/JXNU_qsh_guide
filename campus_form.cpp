@@ -228,16 +228,6 @@ void focusCampusField(CampusForm *form, int field) {
     }
 }
 
-void showCampusField(CampusForm *form, int field, bool visible) {
-    if (form && field >= 0 && field < CAMPUS_FORM_FIELDS && form->inputs[field]) {
-        if (visible) {
-            ShowWindow(form->inputs[field], SW_SHOW);
-        } else {
-            ShowWindow(form->inputs[field], SW_HIDE);
-        }
-    }
-}
-
 void setCampusPasswordVisible(CampusForm *form, int field, bool visible) {
     if (form && field >= 0 && field < CAMPUS_FORM_FIELDS && form->inputs[field]) {
         int passwordCharacter = L'●';

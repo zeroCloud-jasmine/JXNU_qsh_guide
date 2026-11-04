@@ -130,7 +130,7 @@ static RECT routeChoiceRect(const GuiState *state, int index) {
     return box(state->panelX + 20, 400 + index * 64, 284, 56);
 }
 
-int visibleRows(RECT r, int rowHeight) {
+static int visibleRows(RECT r, int rowHeight) {
     return (r.bottom - r.top) / rowHeight;
 }
 
