@@ -1,7 +1,6 @@
 #pragma once
 #include "campus.h"
 
-/* status 使用以下整数常量；未查询与查询失败分开记录。 */
 #define NAV_NOT_COMPUTED 0
 #define NAV_OK 1
 #define NAV_INVALID_MAP 2
@@ -10,7 +9,7 @@
 #define NAV_UNREACHABLE 5
 #define NAV_INTERNAL_ERROR 6
 
-/* 交通方式使用 int，界面与控制台共用这些名称。 */
+
 #define TRAVEL_WALKING 0
 #define TRAVEL_BICYCLE 1
 #define TRAVEL_ELECTRIC_BIKE 2

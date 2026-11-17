@@ -109,7 +109,7 @@ bool addPoint(CampusMap *map, Point point) {
     }
     for (int i = 0; i < map->count; i++) {
         if (map->points[i].num == point.num) {
-            return false;
+            return false; // 检查编号是否存在
         }
     }
     for (int i = 0; i < MAX_POINTS; i++) {
@@ -299,7 +299,6 @@ void printRoad(CampusMap *map, FILE *fp) {
     if (!validCount(map) || fp == NULL) {
         return;
     }
-    /* 无向图只输出矩阵的一半，每条双向道路在文件中保存一次。 */
     for (int i = 0; i < map->count; i++) {
         for (int j = 0; j < i; j++) {
             if (map->road[i][j] > 0) {
