@@ -8,5 +8,3 @@
 
 布局参考高德地图 PC 端的左侧路线规划栏与地图主体布局：
 https://www.amap.com/ssr/doc/route-plan
-
-程序运行只读取本地图片，不连接地图服务。
